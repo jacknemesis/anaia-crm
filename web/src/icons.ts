@@ -59,6 +59,7 @@ export const estiloCuenta: Record<string, [string, string]> = {
   bold: ["wallet", "lav"],
   bold_datafono: ["card", "lav"],
   caja_social: ["lock", "butter"],
+  caja_mayor: ["wallet", "mint"],
   caja: ["cash", "mint"],
 };
 
