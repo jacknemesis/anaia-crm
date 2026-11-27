@@ -38,13 +38,9 @@ func main() {
 		slog.Error("db", "err", err)
 		os.Exit(1)
 	}
-	if err := st.Migrate(ctx); err != nil {
-		slog.Error("migraciones", "err", err)
-		os.Exit(1)
-	}
 	// ANAIA_PIN_INICIAL solo se usa la primera vez, cuando no hay usuarios.
-	if err := st.Seed(ctx, os.Getenv("ANAIA_PIN_INICIAL")); err != nil {
-		slog.Error("seed", "err", err)
+	if err := st.Migrate(ctx, os.Getenv("ANAIA_PIN_INICIAL")); err != nil {
+		slog.Error("migraciones", "err", err)
 		os.Exit(1)
 	}
 	uploads := env("ANAIA_UPLOADS", "./data/comprobantes")
@@ -53,7 +49,9 @@ func main() {
 		os.Exit(1)
 	}
 	api := httpapi.New(st, web.Dist(), uploads, env("ANAIA_COOKIE_SECURE", "false") == "true",
-		env("ANAIA_REQUIERE_PIN", "false") == "true") // por ahora se entra sin PIN
+		// El PIN se enciende desde Ajustes; esta variable solo sirve para forzarlo.
+		env("ANAIA_REQUIERE_PIN", "false") == "true",
+		os.Getenv("ANAIA_ALERTAS_TOKEN"))
 	srv := &http.Server{Addr: env("ANAIA_ADDR", ":8080"), Handler: api.Handler(), ReadHeaderTimeout: 10 * time.Second}
 	go func() {
 		<-ctx.Done()

@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/jacknemesis/anaia-crm/internal/contable"
@@ -28,12 +29,13 @@ type Usuario struct {
 	Nombre string `json:"nombre"`
 	Rol    string `json:"rol"` // socia | staff | turno
 	Activo bool   `json:"activo"`
+	PinDefinido bool `json:"pin_definido"`
 }
 
 func (u Usuario) EsSocia() bool { return u.Rol == "socia" }
 
 func (s *Store) Usuarios(ctx context.Context, soloActivos bool) ([]Usuario, error) {
-	q := `SELECT id,nombre,rol,activo FROM usuario`
+	q := `SELECT id,nombre,rol,activo,pin_definido FROM usuario`
 	if soloActivos {
 		q += ` WHERE activo`
 	}
@@ -45,7 +47,7 @@ func (s *Store) Usuarios(ctx context.Context, soloActivos bool) ([]Usuario, erro
 	var out []Usuario
 	for rows.Next() {
 		var u Usuario
-		if err := rows.Scan(&u.ID, &u.Nombre, &u.Rol, &u.Activo); err != nil {
+		if err := rows.Scan(&u.ID, &u.Nombre, &u.Rol, &u.Activo, &u.PinDefinido); err != nil {
 			return nil, err
 		}
 		out = append(out, u)
@@ -90,7 +92,7 @@ func (s *Store) CrearUsuario(ctx context.Context, nombre, rol, pin string) error
 	if err != nil {
 		return err
 	}
-	_, err = s.DB.ExecContext(ctx, `INSERT INTO usuario(nombre,rol,pin_hash) VALUES (?,?,?)`, nombre, rol, hash)
+	_, err = s.DB.ExecContext(ctx, `INSERT INTO usuario(nombre,rol,pin_hash,pin_definido) VALUES (?,?,?,TRUE)`, nombre, rol, hash)
 	return err
 }
 
@@ -100,7 +102,7 @@ func (s *Store) ActualizarUsuario(ctx context.Context, id int64, pin string, act
 		if err != nil {
 			return err
 		}
-		if _, err := s.DB.ExecContext(ctx, `UPDATE usuario SET pin_hash=? WHERE id=?`, hash, id); err != nil {
+		if _, err := s.DB.ExecContext(ctx, `UPDATE usuario SET pin_hash=?, pin_definido=TRUE WHERE id=?`, hash, id); err != nil {
 			return err
 		}
 	}
@@ -126,11 +128,12 @@ type Cuenta struct {
 	Saldo        int64  `json:"saldo"`
 	SaldoReal    *int64 `json:"saldo_real"`
 	FechaReal    string `json:"fecha_real,omitempty"`
+	Congelada    bool   `json:"congelada"`
 }
 
 func (s *Store) Cuentas(ctx context.Context) ([]Cuenta, error) {
 	rows, err := s.DB.QueryContext(ctx, `
-		SELECT c.id,c.clave,c.nombre,c.tipo,c.saldo_inicial,
+		SELECT c.id,c.clave,c.nombre,c.tipo,c.saldo_inicial,c.congelada,
 		  c.saldo_inicial + COALESCE((SELECT SUM(m.signo*m.monto) FROM movimiento m WHERE m.cuenta_id=c.id),0),
 		  (SELECT r.monto FROM saldo_real r WHERE r.cuenta_id=c.id ORDER BY r.fecha DESC, r.id DESC LIMIT 1),
 		  (SELECT DATE_FORMAT(r.fecha,'%Y-%m-%d') FROM saldo_real r WHERE r.cuenta_id=c.id ORDER BY r.fecha DESC, r.id DESC LIMIT 1)
@@ -144,7 +147,7 @@ func (s *Store) Cuentas(ctx context.Context) ([]Cuenta, error) {
 		var c Cuenta
 		var real sql.NullInt64
 		var fecha sql.NullString
-		if err := rows.Scan(&c.ID, &c.Clave, &c.Nombre, &c.Tipo, &c.SaldoInicial, &c.Saldo, &real, &fecha); err != nil {
+		if err := rows.Scan(&c.ID, &c.Clave, &c.Nombre, &c.Tipo, &c.SaldoInicial, &c.Congelada, &c.Saldo, &real, &fecha); err != nil {
 			return nil, err
 		}
 		if real.Valid {
@@ -198,10 +201,11 @@ type Categoria struct {
 	TopeMensual   *int64            `json:"tope_mensual"`
 	TipoMov       contable.Tipo     `json:"tipo_mov"`
 	Activa        bool              `json:"activa"`
+	SocioID       *int64            `json:"socio_id"`
 }
 
 func (s *Store) Categorias(ctx context.Context) ([]Categoria, error) {
-	rows, err := s.DB.QueryContext(ctx, `SELECT id,nombre,es_fijo_mensual,regla_mes,tope_mensual,tipo_mov,activa FROM categoria_gasto ORDER BY orden,nombre`)
+	rows, err := s.DB.QueryContext(ctx, `SELECT id,nombre,es_fijo_mensual,regla_mes,tope_mensual,tipo_mov,activa,socio_id FROM categoria_gasto ORDER BY orden,nombre`)
 	if err != nil {
 		return nil, err
 	}
@@ -209,9 +213,12 @@ func (s *Store) Categorias(ctx context.Context) ([]Categoria, error) {
 	var out []Categoria
 	for rows.Next() {
 		var c Categoria
-		var tope sql.NullInt64
-		if err := rows.Scan(&c.ID, &c.Nombre, &c.EsFijoMensual, &c.ReglaMes, &tope, &c.TipoMov, &c.Activa); err != nil {
+		var tope, socio sql.NullInt64
+		if err := rows.Scan(&c.ID, &c.Nombre, &c.EsFijoMensual, &c.ReglaMes, &tope, &c.TipoMov, &c.Activa, &socio); err != nil {
 			return nil, err
+		}
+		if socio.Valid {
+			c.SocioID = &socio.Int64
 		}
 		if tope.Valid {
 			c.TopeMensual = &tope.Int64
@@ -235,7 +242,7 @@ func (s *Store) categoria(ctx context.Context, id int64) (Categoria, error) {
 }
 
 func (s *Store) GuardarCategoria(ctx context.Context, c Categoria) error {
-	if c.ReglaMes != contable.MismoMes && c.ReglaMes != contable.MesAnterior {
+	if c.ReglaMes != contable.MismoMes && c.ReglaMes != contable.MesAnterior && c.ReglaMes != contable.PorCupo {
 		return errors.New("regla de mes inválida")
 	}
 	if c.TipoMov == "" {
@@ -246,6 +253,9 @@ func (s *Store) GuardarCategoria(ctx context.Context, c Categoria) error {
 			VALUES (?,?,?,?,?,(SELECT COALESCE(MAX(orden),0)+1 FROM categoria_gasto c2))`,
 			c.Nombre, c.EsFijoMensual, c.ReglaMes, c.TopeMensual, c.TipoMov)
 		return err
+	}
+	if c.ReglaMes == contable.PorCupo && c.TopeMensual == nil {
+		return errors.New("un vale por cupo necesita el tope mensual (el sueldo)")
 	}
 	_, err := s.DB.ExecContext(ctx, `UPDATE categoria_gasto SET nombre=?,es_fijo_mensual=?,regla_mes=?,tope_mensual=?,tipo_mov=?,activa=? WHERE id=?`,
 		c.Nombre, c.EsFijoMensual, c.ReglaMes, c.TopeMensual, c.TipoMov, c.Activa, c.ID)
@@ -335,6 +345,16 @@ type NuevoMovimiento struct {
 	Comprobante  string
 	RegistradoPor int64
 	RelacionadoID int64
+	// ExcesoA: qué hacer con lo que pase del tope de un vale: "siguiente" (mes
+	// siguiente) o "utilidades" (se descuenta del bolsillo de la socia).
+	ExcesoA string
+}
+
+// ParteRegistrada describe cómo quedó repartido un vale por cupo.
+type ParteRegistrada struct {
+	Mes   contable.Mes `json:"mes"`
+	Monto int64        `json:"monto"`
+	Tipo  string       `json:"tipo"` // gasto | retiro_utilidad
 }
 
 func nullable(id int64) any {
@@ -370,6 +390,15 @@ func (s *Store) Registrar(ctx context.Context, m NuevoMovimiento) (int64, error)
 			return 0, errors.New("indica si el ajuste suma o resta")
 		}
 		signo = m.Signo
+	}
+	if m.CategoriaID != 0 && m.Tipo == contable.Gasto {
+		c, err := s.categoria(ctx, m.CategoriaID)
+		if err != nil {
+			return 0, err
+		}
+		if c.ReglaMes == contable.PorCupo {
+			return 0, errors.New("los vales por cupo se registran con RegistrarConDetalle")
+		}
 	}
 	if m.MesContable == "" {
 		regla := contable.MismoMes
@@ -853,4 +882,106 @@ func (s *Store) Cerrar(ctx context.Context, mes contable.Mes, man ManualesCierre
 		return v, err
 	}
 	return s.VerCierre(ctx, mes, man)
+}
+
+// RegistrarVale reparte un vale de sueldo de una socia: llena primero el mes
+// anterior (si sigue abierto) y luego el mes del pago, sin pasar el tope. Lo
+// que sobra va al mes siguiente o a sus utilidades, según m.ExcesoA.
+func (s *Store) RegistrarVale(ctx context.Context, m NuevoMovimiento, c Categoria) ([]ParteRegistrada, error) {
+	if c.TopeMensual == nil || *c.TopeMensual <= 0 {
+		return nil, fmt.Errorf("%s no tiene tope configurado: ponlo en Ajustes", c.Nombre)
+	}
+	actual := contable.MesDe(m.FechaPago)
+	var candidatos []contable.Mes
+	for _, mes := range []contable.Mes{actual.Anterior(), actual} {
+		cerrado, err := s.MesCerrado(ctx, mes)
+		if err != nil {
+			return nil, err
+		}
+		if !cerrado {
+			candidatos = append(candidatos, mes)
+		}
+	}
+	if len(candidatos) == 0 {
+		return nil, ErrMesCerrado
+	}
+	usado := map[contable.Mes]int64{}
+	for _, mes := range candidatos {
+		var n int64
+		if err := s.DB.QueryRowContext(ctx, `SELECT COALESCE(SUM(monto),0) FROM movimiento WHERE categoria_id=? AND mes_contable=? AND tipo='gasto'`, c.ID, string(mes)).Scan(&n); err != nil {
+			return nil, err
+		}
+		usado[mes] = n
+	}
+	partesCupo, exceso := contable.RepartirCupo(m.Monto, *c.TopeMensual, candidatos, usado)
+	var partes []ParteRegistrada
+	for _, p := range partesCupo {
+		partes = append(partes, ParteRegistrada{Mes: p.Mes, Monto: p.Monto, Tipo: "gasto"})
+	}
+	var bolsillo int64
+	if exceso > 0 {
+		if m.ExcesoA == "utilidades" {
+			if c.SocioID == nil {
+				return nil, fmt.Errorf("%s no está ligada a una socia", c.Nombre)
+			}
+			if err := s.DB.QueryRowContext(ctx, `SELECT id FROM bolsillo WHERE socio_id=?`, *c.SocioID).Scan(&bolsillo); err != nil {
+				return nil, fmt.Errorf("la socia no tiene bolsillo de utilidades: %w", err)
+			}
+			partes = append(partes, ParteRegistrada{Mes: actual, Monto: exceso, Tipo: "retiro_utilidad"})
+		} else {
+			partes = append(partes, ParteRegistrada{Mes: candidatos[len(candidatos)-1].Siguiente(), Monto: exceso, Tipo: "gasto"})
+		}
+	}
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	for i, p := range partes {
+		desc := m.Descripcion
+		if len(partes) > 1 {
+			desc = strings.TrimSpace(fmt.Sprintf("%s (parte %d de %d)", desc, i+1, len(partes)))
+		}
+		var catID, bolID any = c.ID, nil
+		if p.Tipo == "retiro_utilidad" {
+			catID, bolID = nil, bolsillo
+			desc = strings.TrimSpace("Excedente de vale " + m.Descripcion)
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO movimiento
+			(tipo,cuenta_id,bolsillo_id,categoria_id,monto,signo,fecha_pago,mes_contable,descripcion,comprobante,registrado_por)
+			VALUES (?,?,?,?,?,-1,?,?,?,?,?)`, p.Tipo, nullable(m.CuentaID), bolID, catID, p.Monto,
+			m.FechaPago.Format("2006-01-02"), string(p.Mes), desc, nullIfEmpty(m.Comprobante), m.RegistradoPor); err != nil {
+			return nil, err
+		}
+	}
+	return partes, tx.Commit()
+}
+
+// RegistrarConDetalle registra un movimiento y dice en qué mes(es) quedó.
+// Es la entrada que usa la API: los vales por cupo pueden partirse.
+func (s *Store) RegistrarConDetalle(ctx context.Context, m NuevoMovimiento) ([]ParteRegistrada, error) {
+	if m.CategoriaID != 0 && m.Tipo == contable.Gasto {
+		c, err := s.categoria(ctx, m.CategoriaID)
+		if err != nil {
+			return nil, err
+		}
+		if c.ReglaMes == contable.PorCupo {
+			if m.Monto <= 0 {
+				return nil, errors.New("el monto debe ser mayor que cero")
+			}
+			if m.CuentaID == 0 {
+				return nil, errors.New("elige la cuenta por donde salió la plata")
+			}
+			return s.RegistrarVale(ctx, m, c)
+		}
+	}
+	id, err := s.Registrar(ctx, m)
+	if err != nil {
+		return nil, err
+	}
+	var mes string
+	if err := s.DB.QueryRowContext(ctx, `SELECT mes_contable FROM movimiento WHERE id=?`, id).Scan(&mes); err != nil {
+		return nil, err
+	}
+	return []ParteRegistrada{{Mes: contable.Mes(mes), Monto: m.Monto, Tipo: string(m.Tipo)}}, nil
 }

@@ -58,6 +58,9 @@ type ReglaMes string
 const (
 	MismoMes    ReglaMes = "mismo"
 	MesAnterior ReglaMes = "anterior"
+	// PorCupo: vales de sueldo de las socias. Llenan primero el mes anterior
+	// (si sigue abierto y tiene cupo) y luego el mes del pago, hasta el tope.
+	PorCupo ReglaMes = "cupo"
 )
 
 // Mes es un mes contable con formato "2026-11".
@@ -178,8 +181,8 @@ type Reparto struct {
 	Monto int64 `json:"monto"`
 }
 
-// Cascada es la distribución de utilidades del mes, en el orden del brief:
-// diezmo → reinversión → ahorro empleada → deuda → reparto entre socias.
+// Cascada es la distribución de utilidades del mes:
+// deuda → diezmo (10 % de lo que queda) → reinversión → ahorro → reparto entre socias.
 type Cascada struct {
 	Utilidad       int64     `json:"utilidad"`
 	Diezmo         int64     `json:"diezmo"`
@@ -192,7 +195,7 @@ type Cascada struct {
 
 var (
 	ErrPctSocias     = errors.New("los porcentajes de las socias deben sumar 100 %")
-	ErrManualesAltos = errors.New("reinversión, ahorro y deuda suman más que la utilidad después del diezmo")
+	ErrManualesAltos = errors.New("deuda, diezmo, reinversión y ahorro suman más que la utilidad del mes")
 	ErrNegativo      = errors.New("los valores manuales no pueden ser negativos")
 )
 
@@ -216,9 +219,13 @@ func CalcularCascada(e EntradaCierre) (Cascada, error) {
 		}
 		return c, nil
 	}
-	c.Diezmo = redondear(e.Utilidad * e.DiezmoPctBP, 10000)
+	// Orden real de Anaia: primero se separa el abono a deuda y el diezmo es
+	// el 10 % de lo que queda; después reinversión y ahorro.
 	c.Reinversion, c.AhorroEmpleada, c.AbonoDeuda = e.Reinversion, e.AhorroEmpleada, e.AbonoDeuda
-	c.SaldoARepartir = e.Utilidad - c.Diezmo - c.Reinversion - c.AhorroEmpleada - c.AbonoDeuda
+	if base := e.Utilidad - c.AbonoDeuda; base > 0 {
+		c.Diezmo = redondear(base*e.DiezmoPctBP, 10000)
+	}
+	c.SaldoARepartir = e.Utilidad - c.AbonoDeuda - c.Diezmo - c.Reinversion - c.AhorroEmpleada
 	if c.SaldoARepartir < 0 {
 		return c, ErrManualesAltos
 	}
@@ -275,4 +282,31 @@ func CalcularInvariante(cuentas, bolsillos []int64) Invariante {
 	inv.Operacion = inv.TotalCuentas - inv.TotalBolsillos
 	inv.Cuadra = inv.Operacion >= 0
 	return inv
+}
+
+// ParteCupo es el pedazo de un vale que cae en un mes contable.
+type ParteCupo struct {
+	Mes   Mes   `json:"mes"`
+	Monto int64 `json:"monto"`
+}
+
+// RepartirCupo reparte un vale entre los meses candidatos (en orden) sin
+// pasar el tope de cada mes. usado[m] es lo ya consumido en ese mes. Lo que
+// no cabe se devuelve como exceso: va al mes siguiente o a utilidades.
+func RepartirCupo(monto, tope int64, candidatos []Mes, usado map[Mes]int64) ([]ParteCupo, int64) {
+	var partes []ParteCupo
+	resto := monto
+	for _, m := range candidatos {
+		if resto <= 0 {
+			break
+		}
+		libre := tope - usado[m]
+		if libre <= 0 {
+			continue
+		}
+		p := min(libre, resto)
+		partes = append(partes, ParteCupo{Mes: m, Monto: p})
+		resto -= p
+	}
+	return partes, resto
 }

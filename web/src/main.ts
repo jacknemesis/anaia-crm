@@ -5,18 +5,23 @@ import { state, cargarCatalogo, Usuario } from "./state";
 import { abrirRegistro } from "./registrar";
 import { vistaInicio } from "./inicio";
 import { vistaMovimientos } from "./movimientos";
-import { vistaCaja } from "./caja";
+import { vistaDia } from "./dia";
+import { vistaRevisar } from "./revisar";
 import { vistaCierre } from "./cierre";
 import { vistaBolsillos, vistaAjustes } from "./ajustes";
 
-type Ruta = { id: string; nombre: string; ico: string; color: string; vista: (el: HTMLElement) => Promise<void>; roles: string[] };
+// Tres espacios, como los tres grupos de WhatsApp que reemplazan:
+// Día (Administrativo), Contabilidad (la matriz) y Utilidades (solo socias).
+type Espacio = "Día" | "Contabilidad" | "Utilidades";
+type Ruta = { id: string; nombre: string; ico: string; color: string; vista: (el: HTMLElement) => Promise<void>; roles: string[]; espacio: Espacio };
 const rutas: Ruta[] = [
-  { id: "inicio", nombre: "Inicio", ico: "home", color: "peach", vista: vistaInicio, roles: ["socia", "staff", "turno"] },
-  { id: "movimientos", nombre: "Movimientos", ico: "list", color: "sky", vista: vistaMovimientos, roles: ["socia", "staff"] },
-  { id: "caja", nombre: "Caja", ico: "cash", color: "mint", vista: vistaCaja, roles: ["socia", "staff", "turno"] },
-  { id: "bolsillos", nombre: "Bolsillos", ico: "pocket", color: "lav", vista: vistaBolsillos, roles: ["socia"] },
-  { id: "cierre", nombre: "Cierre del mes", ico: "lock", color: "butter", vista: vistaCierre, roles: ["socia"] },
-  { id: "ajustes", nombre: "Ajustes", ico: "gear", color: "rose", vista: vistaAjustes, roles: ["socia"] },
+  { id: "dia", nombre: "Cierre del día", ico: "cash", color: "mint", vista: vistaDia, roles: ["socia", "staff", "turno"], espacio: "Día" },
+  { id: "inicio", nombre: "Inicio", ico: "home", color: "peach", vista: vistaInicio, roles: ["socia"], espacio: "Contabilidad" },
+  { id: "movimientos", nombre: "Movimientos", ico: "list", color: "sky", vista: vistaMovimientos, roles: ["socia"], espacio: "Contabilidad" },
+  { id: "revisar", nombre: "Por revisar", ico: "bank", color: "sky", vista: vistaRevisar, roles: ["socia"], espacio: "Contabilidad" },
+  { id: "bolsillos", nombre: "Bolsillos", ico: "pocket", color: "lav", vista: vistaBolsillos, roles: ["socia"], espacio: "Utilidades" },
+  { id: "cierre", nombre: "Cierre del mes", ico: "lock", color: "butter", vista: vistaCierre, roles: ["socia"], espacio: "Utilidades" },
+  { id: "ajustes", nombre: "Ajustes", ico: "gear", color: "rose", vista: vistaAjustes, roles: ["socia"], espacio: "Utilidades" },
 ];
 
 const root = document.getElementById("root")!;
@@ -24,7 +29,7 @@ let main: HTMLElement;
 
 const visibles = () => rutas.filter((r) => r.roles.includes(state.user!.rol));
 const rutaActual = () => {
-  const id = location.hash.replace("#/", "") || "inicio";
+  const id = location.hash.replace("#/", "") || (state.user!.rol === "socia" ? "inicio" : "dia");
   return visibles().find((r) => r.id === id) ?? visibles()[0];
 };
 
@@ -123,14 +128,20 @@ function shell() {
   const side = h("aside", { class: "side" },
     h("div", { class: "brand" }, h("img", { src: "/logo.svg", alt: "Anaia Spa", width: 108, height: 65 })),
     h("button", { class: "pill primary", style: "margin:0 4px 14px", onclick: () => abrirRegistro() }, icon("plus"), "Registrar"),
-    visibles().map((r) => h("button", { class: "nav", "aria-current": r === actual ? "page" : null, onclick: () => (location.hash = `#/${r.id}`) }, tile(r.ico, r.color), r.nombre)),
+    (["Día", "Contabilidad", "Utilidades"] as Espacio[]).map((esp) => {
+      const rs = visibles().filter((r) => r.espacio === esp);
+      if (!rs.length) return "";
+      return h("div", { class: "space" },
+        u.rol === "socia" ? h("div", { class: "space-h" }, esp, esp === "Utilidades" ? h("span", { class: "chip" }, "Solo socias") : "") : "",
+        rs.map((r) => h("button", { class: "nav", "aria-current": r === actual ? "page" : null, onclick: () => (location.hash = `#/${r.id}`) }, tile(r.ico, r.color), r.nombre)));
+    }),
     h("div", { class: "spacer" }),
     h("div", { class: "who" }, h("span", { class: "avatar sm rose" }, u.nombre[0]), u.nombre,
       h("button", { class: "pill sm", style: "margin-left:auto", onclick: salir }, "Salir")));
 
   const tab = (r: Ruta) => h("button", { "aria-current": r === actual ? "page" : null, onclick: () => (location.hash = `#/${r.id}`) }, icon(r.ico), r.nombre.split(" ")[0]);
   const vis = visibles();
-  const principales = vis.filter((r) => ["inicio", "movimientos", "caja"].includes(r.id));
+  const principales = vis.filter((r) => ["inicio", "revisar", "dia"].includes(r.id));
   const resto = vis.filter((r) => !principales.includes(r));
   const mas = h("button", { "aria-current": resto.includes(actual) ? "page" : null, onclick: () => {
     const close = sheet("Más", h("div", { class: "group" },

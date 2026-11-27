@@ -56,7 +56,9 @@ export const estiloTipo: Record<string, [string, string, string]> = {
 
 export const estiloCuenta: Record<string, [string, string]> = {
   bancolombia: ["bank", "sky"],
-  bold: ["card", "lav"],
+  bold: ["wallet", "lav"],
+  bold_datafono: ["card", "lav"],
+  caja_social: ["lock", "butter"],
   caja: ["cash", "mint"],
 };
 

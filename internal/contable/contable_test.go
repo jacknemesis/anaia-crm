@@ -62,23 +62,28 @@ func TestEfectos(t *testing.T) {
 
 func TestCascada(t *testing.T) {
 	socias := []Socia{{ID: 1, PctBP: 6950}, {ID: 2, PctBP: 3050}}
+	// Deuda primero; el diezmo es el 10 % de lo que queda.
 	c, err := CalcularCascada(EntradaCierre{
-		Utilidad: 10_000_001, DiezmoPctBP: 1000, Reinversion: 200_000,
+		Utilidad: 10_000_000, DiezmoPctBP: 1000, Reinversion: 200_000,
 		AhorroEmpleada: 300_000, AbonoDeuda: 1_000_000, Socias: socias,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.Diezmo != 1_000_000 {
-		t.Errorf("diezmo=%d", c.Diezmo)
+	if c.Diezmo != 900_000 {
+		t.Errorf("diezmo=%d, esperaba 900.000 (10%% de 9.000.000)", c.Diezmo)
 	}
-	if c.SaldoARepartir != 7_500_001 {
+	if c.SaldoARepartir != 7_600_000 {
 		t.Errorf("saldo=%d", c.SaldoARepartir)
 	}
 	if c.Repartos[0].Monto+c.Repartos[1].Monto != c.SaldoARepartir {
 		t.Error("el reparto debe sumar exacto")
 	}
-	if _, err := CalcularCascada(EntradaCierre{Utilidad: 1000, DiezmoPctBP: 1000, AbonoDeuda: 950, Socias: socias}); err != ErrManualesAltos {
+	sinDeuda, _ := CalcularCascada(EntradaCierre{Utilidad: 1_000_001, DiezmoPctBP: 1000, Socias: socias})
+	if sinDeuda.Diezmo != 100_000 {
+		t.Errorf("diezmo sin deuda=%d", sinDeuda.Diezmo)
+	}
+	if _, err := CalcularCascada(EntradaCierre{Utilidad: 1000, DiezmoPctBP: 1000, Reinversion: 950, Socias: socias}); err != ErrManualesAltos {
 		t.Errorf("esperaba ErrManualesAltos, llegó %v", err)
 	}
 	if _, err := CalcularCascada(EntradaCierre{Utilidad: 1000, Socias: []Socia{{PctBP: 6900}}}); err != ErrPctSocias {
@@ -87,6 +92,20 @@ func TestCascada(t *testing.T) {
 	p, err := CalcularCascada(EntradaCierre{Utilidad: -5000, DiezmoPctBP: 1000, Socias: socias})
 	if err != nil || p.Diezmo != 0 || p.SaldoARepartir != 0 {
 		t.Errorf("pérdida no debe repartir: %+v %v", p, err)
+	}
+}
+
+func TestRepartirCupo(t *testing.T) {
+	nov, dic := Mes("2026-11"), Mes("2026-12")
+	usado := map[Mes]int64{nov: 900_000}
+	partes, exceso := RepartirCupo(300_000, 1_000_000, []Mes{nov, dic}, usado)
+	if len(partes) != 2 || partes[0] != (ParteCupo{nov, 100_000}) || partes[1] != (ParteCupo{dic, 200_000}) || exceso != 0 {
+		t.Fatalf("partes=%+v exceso=%d", partes, exceso)
+	}
+	usado = map[Mes]int64{nov: 1_000_000, dic: 950_000}
+	partes, exceso = RepartirCupo(100_000, 1_000_000, []Mes{nov, dic}, usado)
+	if len(partes) != 1 || partes[0].Monto != 50_000 || exceso != 50_000 {
+		t.Fatalf("partes=%+v exceso=%d", partes, exceso)
 	}
 }
 

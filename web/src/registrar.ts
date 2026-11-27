@@ -4,7 +4,7 @@ import { h, api, sheet, toast, tile, seg, inputPesos, leerPesos, nombreMes, move
 import { icon, estiloCuenta } from "./icons";
 import { state, esSocia, refrescar, cargarCatalogo, Cuenta } from "./state";
 
-type Modo = "gasto" | "venta" | "traslado" | "otro";
+type Modo = "gasto" | "traslado" | "otro";
 
 export function abrirRegistro(inicial: Modo = "gasto") {
   const cat = state.cat!;
@@ -12,9 +12,11 @@ export function abrirRegistro(inicial: Modo = "gasto") {
   const cuerpo = h("div", { class: "stack-gap" });
   let close = () => {};
 
+  // Las ventas entran por el cierre del día del turno, no aquí.
   const modos: [Modo, string][] = rol === "turno" ? [["gasto", "Gasto de caja"]]
-    : [["gasto", "Gasto"], ["venta", "Venta"], ["traslado", "Traslado"], ["otro", "Otro"]];
-  let modo: Modo = rol === "turno" ? "gasto" : inicial;
+    : rol === "staff" ? [["gasto", "Gasto"]]
+    : [["gasto", "Gasto"], ["traslado", "Traslado"], ["otro", "Otro"]];
+  let modo: Modo = rol === "socia" ? inicial : "gasto";
 
   const pintar = () => {
     cuerpo.replaceChildren(modos.length > 1 ? seg(modos, modo, (m) => { modo = m; pintar(); }, "Tipo de registro") : "", formulario(modo));
@@ -36,16 +38,19 @@ export function abrirRegistro(inicial: Modo = "gasto") {
 
   function formulario(m: Modo): HTMLElement {
     const hoy = cat.hoy;
-    const cuentas = rol === "turno" ? cat.cuentas.filter((c) => c.clave === "caja") : cat.cuentas;
-    const cuenta = { id: cuentas.length === 1 ? cuentas[0].id : (m === "venta" ? 0 : (cuentas.find((c) => c.clave === "caja")?.id ?? 0)) };
+    // Caja Social está congelada; el datáfono no paga gastos (solo traslados).
+    const activas = cat.cuentas.filter((c) => !c.congelada);
+    const cuentas = rol === "turno" ? activas.filter((c) => c.clave === "caja")
+      : m === "gasto" ? activas.filter((c) => c.tipo !== "datafono") : activas;
+    const cuenta = { id: cuentas.length === 1 ? cuentas[0].id : (cuentas.find((c) => c.clave === "caja")?.id ?? 0) };
     const destino = { id: 0 };
     const monto = inputPesos({ "aria-label": "Monto", id: "monto" });
     const fecha = h("input", { type: "date", value: hoy, max: hoy, id: "f-fecha" });
-    const desc = h("input", { id: "f-desc", placeholder: m === "venta" ? "Clienta y servicio" : "Qué fue", maxlength: 300 });
+    const desc = h("input", { id: "f-desc", placeholder: "Qué fue", maxlength: 300 });
     const mesSel = h("select", { id: "f-mes" });
     const mesHint = h("div", { class: "hint" });
-    let tipoVenta = "venta";
     let tipoOtro = "devolucion";
+    let excesoA = "siguiente";
     let signo = "1";
     let archivo: File | null = null;
 
@@ -58,16 +63,25 @@ export function abrirRegistro(inicial: Modo = "gasto") {
     const bolSel = h("select", { id: "f-bol" }, bolsillos.map((b) => h("option", { value: b.id }, b.nombre)));
     const filaCat = h("div", { class: "field" }, h("label", { for: "f-cat" }, "Categoría"), catSel);
     const filaBol = h("div", { class: "field", hidden: true }, h("label", { for: "f-bol" }, "Con cargo a"), bolSel);
+    const filaMes = h("div", { class: "field" }, h("label", { for: "f-mes" }, "Mes contable"), mesSel);
+    // Vales de sueldo: el mes lo decide el cupo; aquí solo se elige qué hacer si se pasa del tope.
+    const filaExceso = h("div", { class: "field", hidden: true }, h("span", { class: "l" }, "Si pasa del sueldo"),
+      seg([["siguiente", "Mes siguiente"], ["utilidades", "Utilidades"]], "siguiente", (v) => (excesoA = v), "Qué hacer con el excedente"));
 
     const actualizarMes = () => {
       const f = fecha.value || hoy;
       const c = cats.find((x) => String(x.id) === catSel.value);
       const anterior = m === "gasto" && !usarBolsillo.checked && c?.regla_mes === "anterior";
+      const cupo = m === "gasto" && !usarBolsillo.checked && c?.regla_mes === "cupo";
+      filaMes.hidden = cupo;
+      filaExceso.hidden = !cupo;
       const propio = mesDe(f);
       const prev = moverMes(propio, -1);
       mesSel.replaceChildren(h("option", { value: propio }, nombreMes(propio)), h("option", { value: prev }, nombreMes(prev)));
       mesSel.value = anterior ? prev : propio;
-      mesHint.textContent = anterior ? `${c!.nombre} se paga a inicios de mes y va en ${nombreMes(prev).toLowerCase()}.` : "";
+      mesHint.textContent = cupo
+        ? `Cuenta para el sueldo del mes abierto más antiguo, hasta ${pesos(c!.tope_mensual ?? 0)}.`
+        : anterior ? `${c!.nombre} se paga a inicios de mes y va en ${nombreMes(prev).toLowerCase()}.` : "";
     };
     catSel.addEventListener("change", actualizarMes);
     fecha.addEventListener("change", actualizarMes);
@@ -106,18 +120,11 @@ export function abrirRegistro(inicial: Modo = "gasto") {
           filaBol,
           h("div", { class: "field" }, h("label", { for: "f-desc" }, "Descripción"), desc),
           h("div", { class: "field" }, h("label", { for: "f-fecha" }, "Fecha de pago"), fecha),
-          h("div", { class: "field" }, h("label", { for: "f-mes" }, "Mes contable"), mesSel),
+          filaMes,
+          filaExceso,
         ),
         h("p", { class: "foot" }, mesHint),
         h("div", { class: "group" }, fotoBox));
-    } else if (m === "venta") {
-      form.append(seg([["venta", "Venta"], ["abono", "Abono de cita"]], "venta", (v) => (tipoVenta = v), "Venta o abono"),
-        grupoMonto,
-        h("div", { class: "group" }, selectorCuenta(cuentas, cuenta, undefined, "Entró por")),
-        h("div", { class: "group" },
-          h("div", { class: "field" }, h("label", { for: "f-desc" }, "Detalle"), desc),
-          h("div", { class: "field" }, h("label", { for: "f-fecha" }, "Fecha"), fecha)),
-        h("p", { class: "foot" }, "Ventas con Bold: registra el valor bruto. Las comisiones y retenciones van como gasto en Descuentos Bold."));
     } else if (m === "traslado") {
       form.append(grupoMonto,
         h("h2", { class: "sec" }, "Sale de"), h("div", { class: "group" }, selectorCuenta(cuentas, cuenta, undefined, "Sale de")),
@@ -128,18 +135,24 @@ export function abrirRegistro(inicial: Modo = "gasto") {
         h("p", { class: "foot" }, "Ejemplo: el vuelto de un pago en efectivo que se devolvió por transferencia sale de Bancolombia y entra a Caja."));
     } else {
       const tipos: [string, string][] = [["devolucion", "Devolución a clienta"], ["anulacion", "Venta anulada"], ["reintegro", "Reintegro del banco"]];
-      if (esSocia()) tipos.push(["ajuste", "Ajuste"]);
+      if (esSocia()) tipos.push(["reintegro_util", "Reintegro a utilidades"], ["ajuste", "Ajuste"]);
       const tipoSel = h("select", { id: "f-tipo" }, tipos.map(([v, t]) => h("option", { value: v }, t)));
       const filaSigno = h("div", { class: "field", hidden: true }, h("span", { class: "l" }, "Efecto"),
         seg([["1", "Suma"], ["-1", "Resta"]], "1", (v) => (signo = v), "Efecto del ajuste"));
-      tipoSel.addEventListener("change", () => { tipoOtro = tipoSel.value; filaSigno.hidden = tipoOtro !== "ajuste"; });
+      const filaBolOtro = h("div", { class: "field", hidden: true }, h("label", { for: "f-bol2" }, "Suma a"),
+        h("select", { id: "f-bol2", onchange: (e: Event) => bolSel.value = (e.target as HTMLSelectElement).value }, bolsillos.map((b) => h("option", { value: b.id }, b.nombre))));
+      tipoSel.addEventListener("change", () => {
+        tipoOtro = tipoSel.value;
+        filaSigno.hidden = tipoOtro !== "ajuste";
+        filaBolOtro.hidden = tipoOtro !== "reintegro_util";
+      });
       form.append(grupoMonto,
-        h("div", { class: "group" }, h("div", { class: "field" }, h("label", { for: "f-tipo" }, "Qué pasó"), tipoSel), filaSigno),
+        h("div", { class: "group" }, h("div", { class: "field" }, h("label", { for: "f-tipo" }, "Qué pasó"), tipoSel), filaSigno, filaBolOtro),
         h("div", { class: "group" }, selectorCuenta(cuentas, cuenta, undefined, "Cuenta")),
         h("div", { class: "group" },
           h("div", { class: "field" }, h("label", { for: "f-desc" }, "Detalle"), desc),
           h("div", { class: "field" }, h("label", { for: "f-fecha" }, "Fecha"), fecha)),
-        h("p", { class: "foot" }, "Las devoluciones y anulaciones restan de las ventas del mes. Los reintegros restan de los cargos bancarios."));
+        h("p", { class: "foot" }, "Las devoluciones y anulaciones restan de las ventas del mes. Los reintegros del banco restan de los cargos bancarios. Un reintegro a utilidades entra a la cuenta y suma al bolsillo elegido."));
     }
     form.append(guardar);
 
@@ -155,7 +168,12 @@ export function abrirRegistro(inicial: Modo = "gasto") {
           await api("POST", "/api/traslados", { origen: cuenta.id, destino: destino.id, monto: valor, fecha: fecha.value, descripcion: desc.value });
         } else {
           const fd = new FormData();
-          let tipo = m === "venta" ? tipoVenta : m === "otro" ? tipoOtro : "gasto";
+          let tipo = m === "otro" ? tipoOtro : "gasto";
+          if (tipo === "reintegro_util") {
+            tipo = "ajuste";
+            signo = "1";
+            fd.set("bolsillo_id", bolSel.value);
+          }
           if (m === "gasto") {
             if (usarBolsillo.checked) {
               tipo = "retiro_utilidad";
@@ -165,8 +183,9 @@ export function abrirRegistro(inicial: Modo = "gasto") {
               if (!c) throw new Error("Elige la categoría del gasto.");
               tipo = c.tipo_mov;
               fd.set("categoria_id", String(c.id));
+              if (c.regla_mes === "cupo") fd.set("exceso_a", excesoA);
             }
-            fd.set("mes_contable", mesSel.value);
+            if (!filaMes.hidden) fd.set("mes_contable", mesSel.value);
           }
           if (tipo === "ajuste") fd.set("signo", signo);
           fd.set("tipo", tipo);
@@ -175,9 +194,15 @@ export function abrirRegistro(inicial: Modo = "gasto") {
           fd.set("fecha_pago", fecha.value);
           fd.set("descripcion", desc.value);
           if (archivo) fd.set("comprobante", archivo);
-          await api("POST", "/api/movimientos", fd);
+          const r = await api<{ partes: { mes: string; monto: number; tipo: string }[] }>("POST", "/api/movimientos", fd);
+          const partes = r.partes ?? [];
+          if (partes.length > 1) {
+            toast("Vale repartido: " + partes.map((p) => `${pesos(p.monto)} ${p.tipo === "retiro_utilidad" ? "a utilidades" : "a " + nombreMes(p.mes).split(" ")[0].toLowerCase()}`).join(", "));
+          } else if (partes.length === 1) {
+            toast(`${pesos(valor)} guardado en ${nombreMes(partes[0].mes).toLowerCase()}`);
+          }
         }
-        toast(m === "traslado" ? `Traslado de ${pesos(valor)} guardado` : `${pesos(valor)} guardado`);
+        if (m === "traslado") toast(`Traslado de ${pesos(valor)} guardado`);
         close();
         await cargarCatalogo();
         refrescar();

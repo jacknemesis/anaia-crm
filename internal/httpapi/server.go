@@ -27,16 +27,17 @@ type Server struct {
 	web         fs.FS
 	uploads     string
 	cookieSecure bool
-	requierePIN  bool
+	pinForzado   bool // ANAIA_REQUIERE_PIN=true lo fuerza; si no, manda Ajustes
+	alertasToken string
 	loc         *time.Location
 }
 
-func New(st *store.Store, web fs.FS, uploads string, cookieSecure, requierePIN bool) *Server {
+func New(st *store.Store, web fs.FS, uploads string, cookieSecure, pinForzado bool, alertasToken string) *Server {
 	loc, err := time.LoadLocation("America/Bogota")
 	if err != nil {
 		loc = time.FixedZone("COT", -5*3600)
 	}
-	return &Server{st: st, web: web, uploads: uploads, cookieSecure: cookieSecure, requierePIN: requierePIN, loc: loc}
+	return &Server{st: st, web: web, uploads: uploads, cookieSecure: cookieSecure, pinForzado: pinForzado, alertasToken: alertasToken, loc: loc}
 }
 
 type ctxKey struct{}
@@ -57,18 +58,25 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/logout", s.logout)
 
 	todos := []string{"socia", "staff", "turno"}
-	equipo := []string{"socia", "staff"}
 	socias := []string{"socia"}
 	h := func(pat string, roles []string, f http.HandlerFunc) { mux.Handle(pat, s.auth(roles, f)) }
 
 	h("GET /api/me", todos, s.me)
 	h("GET /api/catalogo", todos, s.catalogo)
-	h("GET /api/resumen", todos, s.resumen)
-	h("GET /api/movimientos", todos, s.movimientos)
+	// Espacio Día (turno y planta): cierre del día y gastos de caja.
+	h("GET /api/dia", todos, s.prepararDia)
+	h("POST /api/dia", todos, s.guardarDia)
 	h("POST /api/movimientos", todos, s.crearMovimiento)
-	h("POST /api/traslados", equipo, s.traslado)
-	h("GET /api/arqueo", todos, s.prepararArqueo)
-	h("POST /api/arqueo", todos, s.guardarArqueo)
+	// Espacio Contabilidad (socias).
+	h("GET /api/resumen", socias, s.resumen)
+	h("GET /api/movimientos", socias, s.movimientos)
+	h("POST /api/traslados", socias, s.traslado)
+	h("GET /api/conciliacion", socias, s.conciliacion)
+	h("POST /api/alertas", socias, s.cargarAlerta)
+	h("POST /api/conciliacion/{id}", socias, s.resolverLinea)
+	h("PUT /api/ajustes/pin", socias, s.activarPIN)
+	// Entrada de alertas por correo (buzón de la plataforma), con token.
+	mux.HandleFunc("POST /api/alertas/correo", s.alertaCorreo)
 	h("GET /api/comprobantes/{nombre}", todos, s.comprobante)
 	h("POST /api/saldos-reales", socias, s.saldoReal)
 	h("GET /api/cierres/{mes}", socias, s.verCierre)
@@ -199,7 +207,7 @@ func (s *Server) usuariosLogin(w http.ResponseWriter, r *http.Request) {
 	for _, u := range us {
 		out = append(out, pub{u.ID, u.Nombre})
 	}
-	writeJSON(w, 200, map[string]any{"requiere_pin": s.requierePIN, "usuarios": out})
+	writeJSON(w, 200, map[string]any{"requiere_pin": s.requierePIN(r.Context()), "usuarios": out})
 }
 
 func (s *Server) login(w http.ResponseWriter, r *http.Request) {
@@ -211,10 +219,11 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		failErr(w, err)
 		return
 	}
-	if s.requierePIN {
+	conPIN := s.requierePIN(r.Context())
+	if conPIN {
 		time.Sleep(300 * time.Millisecond) // frena intentos de adivinar el PIN
 	}
-	tok, u, err := s.st.Login(r.Context(), in.UsuarioID, in.PIN, s.requierePIN)
+	tok, u, err := s.st.Login(r.Context(), in.UsuarioID, in.PIN, conPIN)
 	if err != nil {
 		failErr(w, err)
 		return
@@ -367,7 +376,7 @@ func (s *Server) crearMovimiento(w http.ResponseWriter, r *http.Request) {
 	m := store.NuevoMovimiento{
 		Tipo: contable.Tipo(f("tipo")), CuentaID: num("cuenta_id"), BolsilloID: num("bolsillo_id"),
 		CategoriaID: num("categoria_id"), Monto: num("monto"), Signo: int(num("signo")), FechaPago: fecha,
-		Descripcion: strings.TrimSpace(f("descripcion")), RegistradoPor: u.ID,
+		Descripcion: strings.TrimSpace(f("descripcion")), RegistradoPor: u.ID, ExcesoA: f("exceso_a"),
 	}
 	if v := f("mes_contable"); v != "" {
 		if m.MesContable, err = contable.ParseMes(v); err != nil {
@@ -414,12 +423,12 @@ func (s *Server) crearMovimiento(w http.ResponseWriter, r *http.Request) {
 		dst.Close()
 		m.Comprobante = nombre
 	}
-	id, err := s.st.Registrar(r.Context(), m)
+	partes, err := s.st.RegistrarConDetalle(r.Context(), m)
 	if err != nil {
 		failErr(w, err)
 		return
 	}
-	writeJSON(w, 201, map[string]int64{"id": id})
+	writeJSON(w, 201, map[string]any{"partes": partes})
 }
 
 func (s *Server) comprobante(w http.ResponseWriter, r *http.Request) {

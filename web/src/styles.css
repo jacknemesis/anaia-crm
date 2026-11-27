@@ -332,3 +332,6 @@ h2.sec { font-weight: 600; letter-spacing: -.01em; }
 .mtop { display: flex; justify-content: center; padding: calc(10px + env(safe-area-inset-top, 0px)) 16px 0; }
 .mtop img { width: 84px; height: auto; }
 @media (min-width: 900px) { .mtop { display: none; } }
+.space { display: flex; flex-direction: column; gap: 2px; margin-bottom: 10px; }
+.space-h { display: flex; align-items: center; justify-content: space-between; gap: 6px; padding: 8px 10px 4px; font-size: 12.5px; font-weight: 700; color: var(--gold-dark); }
+.space-h .chip { font-size: 11px; padding: 3px 8px; background: var(--rose); color: var(--rose-ink); }

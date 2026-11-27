@@ -44,7 +44,9 @@ func Open(ctx context.Context, dsn string) (*Store, error) {
 }
 
 // Migrate aplica en orden los archivos de migrations/ que aún no se aplicaron.
-func (s *Store) Migrate(ctx context.Context) error {
+// En una base nueva, el catálogo base (Seed) se carga justo después de la
+// primera migración, para que las siguientes lo ajusten igual que en producción.
+func (s *Store) Migrate(ctx context.Context, pinInicial string) error {
 	if _, err := s.DB.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS schema_migrations (
 		nombre VARCHAR(120) PRIMARY KEY, aplicada_en TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP)`); err != nil {
 		return err
@@ -68,6 +70,11 @@ func (s *Store) Migrate(ctx context.Context) error {
 		}
 		if _, err := s.DB.ExecContext(ctx, `INSERT INTO schema_migrations(nombre) VALUES (?)`, e.Name()); err != nil {
 			return err
+		}
+		if strings.HasPrefix(e.Name(), "001_") {
+			if err := s.Seed(ctx, pinInicial); err != nil {
+				return fmt.Errorf("seed: %w", err)
+			}
 		}
 	}
 	return nil

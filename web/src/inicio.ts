@@ -92,7 +92,7 @@ function tarjetaCuadre(inv: any, bolsillos: Bolsillo[]) {
 function filaCuenta(c: Cuenta, editable: boolean) {
   const [ic, col] = estiloCuenta[c.clave] ?? ["wallet", "sky"];
   const dif = c.saldo_real !== null ? c.saldo_real - c.saldo : 0;
-  const sub = c.saldo_real === null ? "Sin saldo real anotado" : dif === 0 ? `Cuadra con el saldo real del ${c.fecha_real}` : `${dif > 0 ? "Sobran" : "Faltan"} ${pesos(Math.abs(dif))} frente al real`;
+  const sub = c.congelada ? "Congelada: no se mueve" : c.tipo === "datafono" ? "Ventas por liquidar a la cuenta Bold" : c.saldo_real === null ? "Sin saldo real anotado" : dif === 0 ? `Cuadra con el saldo real del ${c.fecha_real}` : `${dif > 0 ? "Sobran" : "Faltan"} ${pesos(Math.abs(dif))} frente al real`;
   const kids = [tile(ic, col), h("div", { class: "txt" }, h("div", { class: "t" }, c.nombre), h("div", { class: "s" + (dif ? " neg" : "") }, sub)),
     h("div", { class: "v" }, pesos(c.saldo)), editable ? chev() : ""];
   if (!editable) return h("div", { class: "row" }, kids);

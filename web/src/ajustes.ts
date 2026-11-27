@@ -12,7 +12,7 @@ export async function vistaBolsillos(root: HTMLElement) {
   const fila = (b: any) => {
     const [ic, col] = estiloBolsillo[b.clave] ?? ["pocket", "lav"];
     return h("div", { class: "row" }, tile(ic, col), h("div", { class: "txt" }, h("div", { class: "t" }, b.nombre),
-      h("div", { class: "s" }, `Arrancó con ${pesos(b.saldo_inicial)}`)), h("div", { class: "v" + (b.saldo < 0 ? " neg" : "") }, pesos(b.saldo)));
+      h("div", { class: "s" }, b.saldo < 0 ? "Anticipo: se cubre con el próximo reparto" : `Arrancó con ${pesos(b.saldo_inicial)}`)), h("div", { class: "v" + (b.saldo < 0 ? " neg" : "") }, pesos(b.saldo)));
   };
   root.replaceChildren(
     h("header", { class: "head" }, h("div", {}, h("h1", {}, "Bolsillos"), h("p", {}, "La plata asignada que sigue en las cuentas de Anaia"))),
@@ -95,12 +95,14 @@ export async function vistaAjustes(root: HTMLElement) {
         h("div", { class: "group" }, a.categorias.map((c: Categoria) => h("button", { class: "row", onclick: () => editarCategoria(c) },
           tile(c.tipo_mov === "gasto" ? "tag" : c.tipo_mov === "comision_bold" ? "card" : "bank", c.activa ? "peach" : "butter"),
           h("div", { class: "txt" }, h("div", { class: "t" }, c.nombre),
-            h("div", { class: "s" }, [c.activa ? "" : "Inactiva", c.es_fijo_mensual ? "Fijo mensual" : "", c.regla_mes === "anterior" ? "Va al mes anterior" : "", c.tope_mensual ? `Tope ${pesos(c.tope_mensual)}` : ""].filter(Boolean).join(" · ") || "Variable")),
+            h("div", { class: "s" }, [c.activa ? "" : "Inactiva", c.es_fijo_mensual ? "Fijo mensual" : "", c.regla_mes === "anterior" ? "Va al mes anterior" : "", c.regla_mes === "cupo" ? "Vale de sueldo" : "", c.tope_mensual ? `Tope ${pesos(c.tope_mensual)}` : ""].filter(Boolean).join(" · ") || "Variable")),
           icon("right")))),
+        h("h2", { class: "sec" }, "Entrada con PIN"),
+        seccionPIN(a),
         h("h2", { class: "sec" }, "Equipo", h("button", { class: "pill sm", onclick: () => editarUsuario() }, icon("plus"), "Persona")),
         h("div", { class: "group" }, a.usuarios.map((u: any) => h("button", { class: "row", onclick: () => editarUsuario(u) },
           h("span", { class: `avatar sm ${u.rol === "socia" ? "rose" : u.rol === "staff" ? "sky" : "mint"}` }, u.nombre[0]),
-          h("div", { class: "txt" }, h("div", { class: "t" }, u.nombre), h("div", { class: "s" }, ({ socia: "Socia", staff: "Planta", turno: "Turno" } as any)[u.rol] + (u.activo ? "" : " · Inactiva"))),
+          h("div", { class: "txt" }, h("div", { class: "t" }, u.nombre), h("div", { class: "s" }, ({ socia: "Socia", staff: "Planta", turno: "Turno" } as any)[u.rol] + (u.activo ? "" : " · Inactiva") + (u.pin_definido ? "" : " · Sin PIN propio"))),
           icon("right")))))));
   root.querySelectorAll(".row > svg:last-child").forEach((s) => s.classList.add("chev"));
 }
@@ -117,7 +119,7 @@ function editarCategoria(c?: Categoria) {
     e.preventDefault();
     try {
       await api("POST", "/api/ajustes/categorias", { id: c?.id ?? 0, nombre: nombre.value.trim(), es_fijo_mensual: fijo.checked,
-        regla_mes: anterior.checked ? "anterior" : "mismo", tope_mensual: leerPesos(tope.value) || null, tipo_mov: tipo.value, activa: activa.checked });
+        regla_mes: c?.regla_mes === "cupo" ? "cupo" : anterior.checked ? "anterior" : "mismo", tope_mensual: leerPesos(tope.value) || null, tipo_mov: tipo.value, activa: activa.checked });
       toast("Categoría guardada"); close(); await cargarCatalogo(); refrescar();
     } catch (err: any) { toast(err.message, true); }
   } },
@@ -127,7 +129,8 @@ function editarCategoria(c?: Categoria) {
       h("div", { class: "field" }, h("label", { for: "cat-t" }, "Tope mensual"), tope)),
     h("div", { class: "group" },
       h("div", { class: "field" }, h("label", { for: "cat-f" }, "Se paga una vez al mes"), fijo),
-      h("div", { class: "field" }, h("label", { for: "cat-a" }, "Va al mes anterior"), anterior),
+      c?.regla_mes === "cupo" ? h("div", { class: "field" }, h("span", { class: "l" }, "Vale de sueldo"), h("span", { class: "hint", style: "margin-left:auto;text-align:right" }, "Llena el mes abierto más antiguo hasta el tope"))
+        : h("div", { class: "field" }, h("label", { for: "cat-a" }, "Va al mes anterior"), anterior),
       c ? h("div", { class: "field" }, h("label", { for: "cat-on" }, "Activa"), activa) : ""),
     h("p", { class: "foot" }, "Fijo mensual: avisa si falta o si aparece dos veces. Mes anterior: el arriendo pagado el 2 de diciembre cuenta en noviembre."),
     h("button", { class: "pill primary big", type: "submit" }, "Guardar categoría"));
@@ -156,4 +159,24 @@ function editarUsuario(u?: any) {
     h("p", { class: "foot" }, "Turno: gastos de caja y arqueo. Planta: además ventas y traslados. Socia: todo, incluidas utilidades y cierre."),
     h("button", { class: "pill primary big", type: "submit" }, u ? "Guardar cambios" : "Agregar persona"));
   close = sheet(u ? u.nombre : "Nueva persona", form);
+}
+
+function seccionPIN(a: any) {
+  const activo = a.config.requiere_pin === "true";
+  const sinPin = a.usuarios.filter((u: any) => u.activo && !u.pin_definido).map((u: any) => u.nombre);
+  const sw = h("input", { type: "checkbox", class: "toggle", id: "pin-on", role: "switch", checked: activo });
+  sw.addEventListener("change", async () => {
+    try {
+      await api("PUT", "/api/ajustes/pin", { activo: sw.checked });
+      toast(sw.checked ? "Desde ahora se entra con PIN" : "PIN apagado: se entra tocando el nombre");
+      refrescar();
+    } catch (e: any) { sw.checked = !sw.checked; toast(e.message, true); }
+  });
+  return h("div", {},
+    h("div", { class: "group" }, h("div", { class: "field" }, h("label", { for: "pin-on" }, "Pedir PIN al entrar"), sw)),
+    h("p", { class: activo ? "foot" : "foot neg" }, activo
+      ? "Cada persona entra con su PIN de 4 a 8 números."
+      : sinPin.length
+        ? `Sin PIN, cualquiera con el enlace entra como socia. Primero ponle PIN a: ${sinPin.join(", ")} (toca cada nombre en Equipo).`
+        : "Sin PIN, cualquiera con el enlace entra como socia. Enciéndelo antes de cargar datos reales."));
 }

@@ -37,6 +37,18 @@ make docker
 
 Variables: `ANAIA_DB_DSN`, `ANAIA_ADDR` (`:8080`), `ANAIA_UPLOADS` (comprobantes), `ANAIA_PIN_INICIAL`, `ANAIA_COOKIE_SECURE`, `ANAIA_REQUIERE_PIN` (por ahora `false`: se entra eligiendo el nombre).
 
+### Alertas del banco
+
+La plataforma lee las alertas de Bancolombia (`alertasynotificaciones@ayn.notificacionesbancolombia.com`) y Bold (`no-responder@bold.co`): pagos recibidos por QR o llave, transferencias, pagos por PSE desde la cuenta Bold y ventas del datáfono. Se cargan pegando el texto en **Por revisar** o, cuando exista el buzón de la plataforma, por `POST /api/alertas/correo` con `Authorization: Bearer $ANAIA_ALERTAS_TOKEN`. Solo se aceptan remitentes de esos dominios que pasen la verificación de remitente; el texto se lee con reglas fijas y nunca se siguen enlaces.
+
+### Espacios y permisos
+
+- **Día** (turno, planta y socias): cierre del día por método de pago y gastos de caja.
+- **Contabilidad** (socias): inicio, movimientos y Por revisar (alertas frente a lo registrado).
+- **Utilidades** (solo socias): bolsillos, cierre del mes y ajustes.
+
+El PIN se enciende en Ajustes cuando todas las personas tienen uno propio (`ANAIA_REQUIERE_PIN=true` lo fuerza).
+
 ### Despliegue continuo (VM `anaia-crm` en LookerHost)
 
 - Sitio: <https://anaia-crm-0180220a.vps.lookerhost.com> (TLS en el borde de LookerHost; la app escucha en el puerto 80 de la VM).
