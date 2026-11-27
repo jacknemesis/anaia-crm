@@ -1,7 +1,7 @@
 // Movimientos del mes contable, agrupados por día como en la app de Wallet.
-import { h, api, pesos, tile, selectorMes, seg, fechaLarga, sheet, empty, nombreMes } from "./lib";
+import { h, api, pesos, tile, selectorMes, seg, fechaLarga, sheet, empty, nombreMes, toast } from "./lib";
 import { estiloTipo } from "./icons";
-import { state, refrescar } from "./state";
+import { state, refrescar, esSocia } from "./state";
 
 type Filtro = "todo" | "ventas" | "gastos" | "otros";
 let filtro: Filtro = "todo";
@@ -59,5 +59,27 @@ function detalle(m: any) {
     m.comprobante ? (/\.pdf$/.test(m.comprobante)
       ? h("a", { class: "pill big", href: `/api/comprobantes/${m.comprobante}`, target: "_blank", rel: "noopener" }, "Abrir comprobante PDF")
       : h("img", { class: "receipt", src: `/api/comprobantes/${m.comprobante}`, alt: "Comprobante" })) : "",
-    h("p", { class: "foot" }, "Los movimientos no se borran. Si algo quedó mal, registra una devolución, anulación o ajuste.")));
+    esSocia() ? anular(m) : h("p", { class: "foot" }, "Si algo quedó mal, avísale a una socia para anularlo.")));
+}
+
+// Anular: para pruebas o registros mal digitados en meses abiertos. Queda copia
+// con el motivo y quién lo anuló; un vale partido por cupo se anula por partes.
+function anular(m: any) {
+  const motivo = h("textarea", { id: "an-mo", maxlength: 300, placeholder: "Por qué se anula (prueba, valor mal digitado…)" });
+  const btn = h("button", { class: "pill big", type: "submit", style: "color:#A8473A" }, "Anular registro");
+  return h("form", { class: "stack-gap", onsubmit: async (e: Event) => {
+    e.preventDefault();
+    if (!motivo.value.trim()) return toast("Escribe por qué se anula.", true);
+    btn.disabled = true;
+    try {
+      await api("POST", `/api/movimientos/${m.id}/anular`, { motivo: motivo.value });
+      toast("Registro anulado");
+      document.querySelector(".scrim")?.remove();
+      refrescar();
+    } catch (err: any) { toast(err.message, true); btn.disabled = false; }
+  } },
+    h("h2", { class: "sec" }, "¿Quedó mal?"),
+    h("div", { class: "group" }, h("div", { class: "field stack" }, h("label", { for: "an-mo" }, "Motivo"), motivo)),
+    btn,
+    h("p", { class: "foot" }, "Se quita de las cuentas pero queda una copia con el motivo y quién lo anuló. Los meses cerrados se corrigen con un ajuste."));
 }

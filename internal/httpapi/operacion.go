@@ -206,3 +206,19 @@ func (s *Server) activarPIN(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]bool{"requiere_pin": s.requierePIN(r.Context())})
 }
 
+
+func (s *Server) anularMovimiento(w http.ResponseWriter, r *http.Request) {
+	id, _ := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	var in struct {
+		Motivo string `json:"motivo"`
+	}
+	if err := decode(r, &in); err != nil {
+		failErr(w, err)
+		return
+	}
+	if err := s.st.AnularMovimiento(r.Context(), id, in.Motivo, usuario(r).ID); err != nil {
+		failErr(w, err)
+		return
+	}
+	writeJSON(w, 200, map[string]bool{"ok": true})
+}

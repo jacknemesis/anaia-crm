@@ -71,6 +71,7 @@ func (s *Server) Handler() http.Handler {
 	h("GET /api/resumen", socias, s.resumen)
 	h("GET /api/movimientos", socias, s.movimientos)
 	h("POST /api/traslados", socias, s.traslado)
+	h("POST /api/movimientos/{id}/anular", socias, s.anularMovimiento)
 	h("GET /api/conciliacion", socias, s.conciliacion)
 	h("POST /api/alertas", socias, s.cargarAlerta)
 	h("POST /api/conciliacion/{id}", socias, s.resolverLinea)

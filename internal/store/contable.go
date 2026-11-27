@@ -20,6 +20,8 @@ var (
 	ErrNoAutorizado = errors.New("usuario o PIN incorrecto")
 	ErrMesCerrado   = errors.New("ese mes contable ya está cerrado: registra la corrección como ajuste en un mes abierto")
 	ErrNoExiste     = errors.New("no existe")
+	// Lo anterior a la fecha de corte vive en el Excel; la plataforma arranca ahí.
+	ErrAntesDelArranque = errors.New("ese mes es anterior al arranque de la plataforma: va en el Excel")
 )
 
 // ---------- usuarios y sesiones ----------
@@ -415,6 +417,9 @@ func (s *Store) Registrar(ctx context.Context, m NuevoMovimiento) (int64, error)
 		return 0, err
 	} else if cerrado {
 		return 0, ErrMesCerrado
+	}
+	if m.MesContable < s.mesArranque(ctx) {
+		return 0, ErrAntesDelArranque
 	}
 	res, err := s.DB.ExecContext(ctx, `INSERT INTO movimiento
 		(tipo,cuenta_id,bolsillo_id,categoria_id,monto,signo,fecha_pago,mes_contable,descripcion,comprobante,registrado_por,movimiento_relacionado_id)
@@ -900,6 +905,9 @@ func (s *Store) RegistrarVale(ctx context.Context, m NuevoMovimiento, c Categori
 	}
 	var candidatos []contable.Mes
 	for _, mes := range opciones {
+		if mes < s.mesArranque(ctx) {
+			continue
+		}
 		cerrado, err := s.MesCerrado(ctx, mes)
 		if err != nil {
 			return nil, err
@@ -990,4 +998,83 @@ func (s *Store) RegistrarConDetalle(ctx context.Context, m NuevoMovimiento) ([]P
 		return nil, err
 	}
 	return []ParteRegistrada{{Mes: contable.Mes(mes), Monto: m.Monto, Tipo: string(m.Tipo)}}, nil
+}
+
+// AnularMovimiento quita un registro equivocado (una prueba, un valor mal
+// digitado) de un mes abierto. Guarda una copia completa en
+// movimiento_anulado con el motivo y quién lo hizo. Un traslado se anula con
+// su pareja. No se puede anular lo que ya está emparejado con el banco o
+// asignado en un cierre.
+func (s *Store) AnularMovimiento(ctx context.Context, id int64, motivo string, por int64) error {
+	motivo = strings.TrimSpace(motivo)
+	if motivo == "" {
+		return errors.New("escribe por qué se anula")
+	}
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	ids := []int64{id}
+	var mes string
+	var rel sql.NullInt64
+	var cierre sql.NullInt64
+	err = tx.QueryRowContext(ctx, `SELECT mes_contable, movimiento_relacionado_id, cierre_id FROM movimiento WHERE id=? FOR UPDATE`, id).Scan(&mes, &rel, &cierre)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ErrNoExiste
+	} else if err != nil {
+		return err
+	}
+	if cierre.Valid {
+		return errors.New("ese registro viene de un cierre de mes: corrígelo con un ajuste")
+	}
+	var tipo string
+	tx.QueryRowContext(ctx, `SELECT tipo FROM movimiento WHERE id=?`, id).Scan(&tipo)
+	if tipo == string(contable.Traslado) && rel.Valid {
+		ids = append(ids, rel.Int64)
+	}
+	if cerrado, err := s.MesCerrado(ctx, contable.Mes(mes)); err != nil {
+		return err
+	} else if cerrado {
+		return ErrMesCerrado
+	}
+	for _, x := range ids {
+		var n int
+		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM extracto_linea WHERE movimiento_id=?`, x).Scan(&n); err != nil {
+			return err
+		}
+		if n > 0 {
+			return errors.New("ese registro ya está emparejado con el banco: deshaz el emparejamiento primero")
+		}
+	}
+	// Romper referencias entre las dos filas de un traslado antes de borrar.
+	for _, x := range ids {
+		if _, err := tx.ExecContext(ctx, `UPDATE movimiento SET movimiento_relacionado_id=NULL WHERE id=?`, x); err != nil {
+			return err
+		}
+	}
+	for _, x := range ids {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO movimiento_anulado(movimiento_id,datos,motivo,anulado_por)
+			SELECT id, JSON_OBJECT('tipo',tipo,'cuenta_id',cuenta_id,'bolsillo_id',bolsillo_id,'categoria_id',categoria_id,
+			  'monto',monto,'signo',signo,'fecha_pago',fecha_pago,'mes_contable',mes_contable,'descripcion',descripcion,
+			  'comprobante',comprobante,'registrado_por',registrado_por,'creado_en',creado_en), ?, ?
+			FROM movimiento WHERE id=?`, motivo, por, x); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM movimiento WHERE id=?`, x); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+// mesArranque es el mes de la fecha de corte (config fecha_corte). Ningún
+// movimiento puede caer antes: eso quedó en el Excel.
+func (s *Store) mesArranque(ctx context.Context) contable.Mes {
+	var f string
+	s.DB.QueryRowContext(ctx, `SELECT valor FROM config WHERE clave='fecha_corte'`).Scan(&f)
+	if t, err := time.Parse("2006-01-02", f); err == nil {
+		return contable.MesDe(t)
+	}
+	return ""
 }
