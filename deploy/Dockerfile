@@ -6,6 +6,10 @@ RUN go mod download
 COPY . .
 RUN go run ./tools/buildweb && CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/anaia ./cmd/anaia
 
+# Etapa de pruebas (Jenkins: docker build --target test).
+FROM build AS test
+RUN go vet ./... && go test ./...
+
 FROM gcr.io/distroless/static-debian12:nonroot
 COPY --from=build /out/anaia /anaia
 ENV ANAIA_ADDR=:8080 ANAIA_UPLOADS=/data/comprobantes TZ=America/Bogota
