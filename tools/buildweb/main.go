@@ -26,7 +26,7 @@ func main() {
 		Write:             true,
 		LogLevel:          api.LogLevelInfo,
 	}
-	for _, f := range []string{"index.html", "manifest.webmanifest", "icon.svg"} {
+	for _, f := range []string{"index.html", "manifest.webmanifest", "icon.svg", "logo.svg"} {
 		b, err := os.ReadFile(filepath.Join("web/public", f))
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)

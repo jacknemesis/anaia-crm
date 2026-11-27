@@ -3,7 +3,7 @@ import { h, api, pesos, tile, selectorMes, nombreMes, sheet, inputPesos, leerPes
 import { icon, estiloCuenta, estiloBolsillo } from "./icons";
 import { state, esSocia, refrescar, Cuenta, Bolsillo } from "./state";
 
-const colorVar: Record<string, string> = { mint: "#9ED3B3", sky: "#A9C8EA", lav: "#C4B6EE", butter: "#F0D27E", peach: "#F2B79D", rose: "#EFB0C5" };
+const colorVar: Record<string, string> = { mint: "#B9D6C3", sky: "#BCD0E6", lav: "#CBC0E6", butter: "#E9D49C", peach: "#EEC3AF", rose: "#E9BCC9" };
 
 export async function vistaInicio(root: HTMLElement) {
   const r = await api("GET", `/api/resumen?mes=${state.mes}`);
@@ -74,7 +74,7 @@ function metrica(k: string, n: number, cls = "") {
 
 /** La pieza central: lo que hay en las cuentas, partido en operación y bolsillos. */
 function tarjetaCuadre(inv: any, bolsillos: Bolsillo[]) {
-  const partes: [string, number, string][] = [["Operación", Math.max(0, inv.operacion), "#D8CBBB"]];
+  const partes: [string, number, string][] = [["Operación", Math.max(0, inv.operacion), "#D9C9A8"]];
   for (const b of bolsillos) partes.push([b.nombre, Math.max(0, b.saldo), colorVar[(estiloBolsillo[b.clave] ?? ["", "lav"])[1]]]);
   const total = partes.reduce((s, p) => s + p[1], 0) || 1;
   return h("section", { class: "cuadre", "aria-label": "Cuadre de cuentas y bolsillos" },

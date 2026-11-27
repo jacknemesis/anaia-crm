@@ -54,9 +54,10 @@ async function login() {
   };
 
   const elegir = () => card.replaceChildren(
-    h("img", { class: "mark", src: "/icon.svg", alt: "" }),
-    h("h1", {}, "Anaia Spa"),
-    h("p", {}, personas.length ? "¿Quién registra hoy?" : "Todavía no hay usuarios. Define ANAIA_PIN_INICIAL al arrancar el servidor."),
+    h("img", { class: "mark", src: "/logo.svg", alt: "Anaia Spa", width: 150, height: 90 }),
+    h("div", { class: "rule", "aria-hidden": "true" }),
+    h("h1", {}, personas.length ? "¿Quién registra hoy?" : "Todavía no hay usuarios"),
+    h("p", {}, personas.length ? "Toca tu nombre para entrar" : "Define ANAIA_PIN_INICIAL al arrancar el servidor."),
     h("div", { class: "people" }, personas.map((p, i) => h("button", { class: "person", onclick: async () => {
       if (requierePIN) return pin(p);
       try { await entrar(p); } catch (e: any) { toast(e.message, true); }
@@ -120,7 +121,7 @@ function shell() {
   const actual = rutaActual();
   main = h("main", { class: "main", id: "contenido" });
   const side = h("aside", { class: "side" },
-    h("div", { class: "brand" }, h("img", { src: "/icon.svg", alt: "", width: 30, height: 30 }), h("div", {}, "Anaia", h("small", {}, "Cuentas del spa"))),
+    h("div", { class: "brand" }, h("img", { src: "/logo.svg", alt: "Anaia Spa", width: 108, height: 65 })),
     h("button", { class: "pill primary", style: "margin:0 4px 14px", onclick: () => abrirRegistro() }, icon("plus"), "Registrar"),
     visibles().map((r) => h("button", { class: "nav", "aria-current": r === actual ? "page" : null, onclick: () => (location.hash = `#/${r.id}`) }, tile(r.ico, r.color), r.nombre)),
     h("div", { class: "spacer" }),
@@ -141,7 +142,9 @@ function shell() {
   items.splice(Math.min(2, items.length), 0, add);
   const tabbar = h("nav", { class: "tabbar", "aria-label": "Secciones" }, items, mas);
 
-  root.replaceChildren(h("div", { class: "app" }, side, main), tabbar);
+  // En el celular no hay barra lateral: el logo va arriba, como en el portafolio.
+  const mtop = h("header", { class: "mtop" }, h("img", { src: "/logo.svg", alt: "Anaia Spa", width: 84, height: 50 }));
+  root.replaceChildren(h("div", { class: "app" }, side, h("div", {}, mtop, main)), tabbar);
   pintarVista();
 }
 

@@ -1,36 +1,43 @@
-/* Anaia — interfaz tipo iOS en pasteles.
-   Línea visual: papel crema con grilla de puntos, paneles blancos con sombra de
-   vidrio, píldoras y mosaicos de ícono con brillo. Cada color pastel tiene un
-   oficio fijo para que se aprenda: durazno = gastos, menta = ventas y caja,
-   cielo = bancos, lavanda = bolsillos, mantequilla = cierre, rosa = utilidades. */
+/* Anaia — interfaz tipo iOS con la identidad del spa (opción "mezcla").
+   Marca: crema, tinta y oro del portafolio; títulos en Cormorant Garamond,
+   texto en Manrope y cifras en Marcellus. Los tintes pastel suaves solo
+   distinguen cosas y siempre con el mismo oficio: durazno = gastos,
+   menta = ventas y caja, cielo = bancos, lavanda = bolsillos,
+   mantequilla = cierre, rosa = utilidades. */
 
 :root {
   color-scheme: light;
-  --paper: #FBF6EE;
+  --paper: #F6F2EA;
+  --paper-alt: #ECE5D8;
   --panel: #FFFFFF;
-  --well: #F7F1E7;
-  --chip: #F2EBE0;
-  --ink: #2E2724;
-  --ink-2: #5C524B;
-  --muted: #968B81;
-  --line: #EEE6DA;
-  --dot: rgba(46, 39, 36, .11);
+  --well: #F8F4EC;
+  --chip: #EFE8DB;
+  --ink: #1C1A18;
+  --ink-2: #56504B;
+  --muted: #7A736D;
+  --line: #EDE6DA;
+  --gold: #A98A55;
+  --gold-dark: #8F7344;
+  --gold-light: #C9AB74;
+  --gold-line: rgba(169, 138, 85, .35);
 
-  --peach: #F6C6B1;  --peach-ink: #A9573A;
-  --mint: #C3E6D0;   --mint-ink: #2F7A53;
-  --sky: #C6DCF2;    --sky-ink: #3A6997;
-  --lav: #D9CFF4;    --lav-ink: #6550B3;
-  --butter: #F6E2A6; --butter-ink: #8A6614;
-  --rose: #F4C9D7;   --rose-ink: #A8446A;
+  --peach: #F3D8CB;  --peach-ink: #9A5A3F;
+  --mint: #CFE3D6;   --mint-ink: #3F7356;
+  --sky: #D3E0EE;    --sky-ink: #3F6587;
+  --lav: #DDD5EE;    --lav-ink: #5E4E96;
+  --butter: #F1E2BC; --butter-ink: #7E6420;
+  --rose: #F1D3DB;   --rose-ink: #8C4258;
 
-  --good: #2F7A53;
-  --bad: #B5483A;
+  --good: #3F7356;
+  --bad: #A8473A;
 
-  --hair: rgba(46, 39, 36, .07);
-  --shadow: inset 0 1px 0 rgba(255,255,255,.95), 0 0 0 1px var(--hair), 0 2px 4px rgba(46,39,36,.035), 0 14px 32px rgba(46,39,36,.075);
-  --shadow-lift: inset 0 1px 0 rgba(255,255,255,.95), 0 0 0 1px var(--hair), 0 2px 4px rgba(46,39,36,.04), 0 24px 52px rgba(46,39,36,.12);
-  --font: "DM Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
-  --r-lg: 22px;
+  --hair: rgba(28, 26, 24, .07);
+  --shadow: 0 0 0 1px var(--hair), 0 2px 4px rgba(28,26,24,.03), 0 12px 30px rgba(28,26,24,.06);
+  --shadow-lift: 0 0 0 1px var(--hair), 0 2px 4px rgba(28,26,24,.04), 0 22px 48px rgba(28,26,24,.10);
+  --font: Manrope, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --serif: "Cormorant Garamond", Georgia, serif;
+  --cifras: Marcellus, Georgia, serif;
+  --r-lg: 20px;
   --r-md: 14px;
   --tab-h: 64px;
   --safe-b: env(safe-area-inset-bottom, 0px);
@@ -40,14 +47,8 @@
 html { -webkit-text-size-adjust: 100%; }
 body {
   margin: 0; min-height: 100dvh; color: var(--ink);
-  font: 400 16px/1.45 var(--font); -webkit-font-smoothing: antialiased;
-  background-color: var(--paper);
-  background-image:
-    radial-gradient(900px 600px at 0% -10%, rgba(246,198,177,.35), transparent 60%),
-    radial-gradient(800px 600px at 100% 0%, rgba(217,207,244,.28), transparent 60%),
-    radial-gradient(circle, var(--dot) 1.1px, transparent 1.3px);
-  background-size: auto, auto, 22px 22px;
-  background-attachment: fixed;
+  font: 400 16px/1.5 var(--font); -webkit-font-smoothing: antialiased;
+  background: var(--paper);
 }
 button, input, select, textarea { font: inherit; color: inherit; }
 :focus-visible { outline: 3px solid var(--sky-ink); outline-offset: 2px; border-radius: 10px; }
@@ -295,3 +296,39 @@ img.receipt { width: 100%; border-radius: 16px; box-shadow: var(--shadow); }
 [hidden] { display: none !important; }
 .field input.toggle { flex: none; width: 51px; padding: 0; background: #E6DED2; }
 .field input.toggle:checked { background: #9ED3B3; }
+
+/* ---------- identidad Anaia ---------- */
+:focus-visible { outline-color: var(--gold); }
+.head h1, .login h1, .sheet .bar-h h2, .wz h3 { font-family: var(--serif); font-weight: 500; letter-spacing: -.01em; }
+.head h1 { font-size: clamp(36px, 7vw, 46px); line-height: 1; }
+.login h1 { font-size: 36px; }
+.sheet .bar-h h2 { font-size: 24px; }
+h2.sec { font-weight: 600; letter-spacing: -.01em; }
+.row .v, .metric .n, .cuadre .total, .amount input, .result .n, .legend strong, .month span { font-family: var(--cifras); font-weight: 400; letter-spacing: 0; }
+.cuadre .total { font-size: clamp(36px, 8vw, 46px); }
+.amount input { font-size: clamp(40px, 11vw, 54px); }
+.brand { padding: 4px 10px 18px; }
+.brand img { width: 108px; height: auto; display: block; }
+.side { border-right-color: var(--gold-line); background: var(--paper); backdrop-filter: none; -webkit-backdrop-filter: none; }
+.side .nav[aria-current="page"] { box-shadow: 0 0 0 1px var(--gold-line); }
+.ico { background: var(--c); box-shadow: none; }
+.ico::after { display: none; }
+.pill.primary { color: #fff; background: var(--gold); box-shadow: 0 8px 20px rgba(143,115,68,.22); }
+.pill.primary:hover { background: var(--gold-dark); }
+.pill.dark { background: var(--ink); color: var(--paper); }
+.tabbar .add { color: #fff; background: var(--gold); box-shadow: 0 8px 18px rgba(143,115,68,.28); }
+.tabbar button[aria-current="page"] { color: var(--gold-dark); }
+.toggle:checked, .field input.toggle:checked { background: var(--gold-light); }
+.hbar i { background: var(--gold-light); }
+.acc[aria-pressed="true"] { box-shadow: 0 0 0 2px var(--gold), var(--shadow); }
+.seg button[aria-pressed="true"] { color: var(--ink); }
+.steps button[aria-current="step"] b { box-shadow: 0 0 0 2px var(--gold); color: var(--gold-dark); }
+.cuadre { border: 1px solid var(--gold-line); box-shadow: var(--shadow); }
+.lock { background: #F3EAD6; color: var(--gold-dark); }
+.login .mark { width: 150px; height: auto; margin: 0 auto 8px; display: block; }
+.login .rule { width: 1px; height: 36px; background: var(--gold); margin: 6px auto 14px; }
+.person:hover { box-shadow: 0 0 0 1px var(--gold-line), var(--shadow-lift); }
+.toast { background: var(--ink); }
+.mtop { display: flex; justify-content: center; padding: calc(10px + env(safe-area-inset-top, 0px)) 16px 0; }
+.mtop img { width: 84px; height: auto; }
+@media (min-width: 900px) { .mtop { display: none; } }
