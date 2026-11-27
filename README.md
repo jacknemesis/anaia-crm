@@ -37,6 +37,13 @@ make docker
 
 Variables: `ANAIA_DB_DSN`, `ANAIA_ADDR` (`:8080`), `ANAIA_UPLOADS` (comprobantes), `ANAIA_PIN_INICIAL`, `ANAIA_COOKIE_SECURE`.
 
+### Despliegue continuo (VM `anaia-crm` en LookerHost)
+
+- Sitio: <https://anaia-crm-0180220a.vps.lookerhost.com> (TLS en el borde de LookerHost; la app escucha en el puerto 80 de la VM).
+- Preparar o reparar la VM: `sudo bash scripts/server-setup.sh` (idempotente). Deja Docker, 2 GB de swap, secretos en `/opt/anaia/.env` y `/opt/anaia/jenkins.env`, y Jenkins en `127.0.0.1:8090` (solo local; usuario `admin`).
+- Jenkins revisa `main` cada 2 minutos y corre el `Jenkinsfile`: pruebas, imagen y `docker compose up`, y verifica `/healthz`. Un push a `main` llega a producción en unos 3 a 5 minutos.
+- Ver Jenkins desde un Mac: `ssh -L 8090:127.0.0.1:8090 <vm>` y abrir `http://127.0.0.1:8090`.
+
 ## Reglas implementadas
 
 - **Mes contable**: cada categoría dice si va al mismo mes del pago o al anterior (arriendo, nómina de Julieth).
