@@ -1,0 +1,32 @@
+# Anaia en un servidor: app + MySQL 8.4. Datos en volúmenes con nombre.
+name: anaia
+services:
+  db:
+    image: mysql:8.4
+    restart: unless-stopped
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?define MYSQL_ROOT_PASSWORD en .env}
+      MYSQL_DATABASE: anaia
+      MYSQL_USER: anaia
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:?define MYSQL_PASSWORD en .env}
+      TZ: America/Bogota
+    command: ["--character-set-server=utf8mb4", "--collation-server=utf8mb4_unicode_ci"]
+    volumes: [db:/var/lib/mysql]
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1"]
+      interval: 5s
+      retries: 20
+  app:
+    build: { context: .., dockerfile: deploy/Dockerfile }
+    image: anaia-crm:latest
+    restart: unless-stopped
+    depends_on: { db: { condition: service_healthy } }
+    environment:
+      ANAIA_DB_DSN: anaia:${MYSQL_PASSWORD}@tcp(db:3306)/anaia
+      ANAIA_PIN_INICIAL: ${ANAIA_PIN_INICIAL:-}
+      ANAIA_COOKIE_SECURE: ${ANAIA_COOKIE_SECURE:-true}
+    volumes: [comprobantes:/data/comprobantes]
+    ports: ["${ANAIA_PORT:-8080}:8080"]
+volumes:
+  db:
+  comprobantes:

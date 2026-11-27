@@ -1,0 +1,17 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "anaia-dev",
+      "runtimeExecutable": "/usr/bin/env",
+      "runtimeArgs": [
+        "ANAIA_DB_DSN=anaia:anaia@tcp(127.0.0.1:3307)/anaia",
+        "ANAIA_PIN_INICIAL=2580",
+        "ANAIA_UPLOADS=.data/comprobantes",
+        "ANAIA_ADDR=:8087",
+        "./bin/anaia"
+      ],
+      "port": 8087
+    }
+  ]
+}

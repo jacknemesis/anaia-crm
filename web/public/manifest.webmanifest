@@ -1,0 +1,9 @@
+{
+  "name": "Anaia Spa · Cuentas",
+  "short_name": "Anaia",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#FBF6EE",
+  "theme_color": "#FBF6EE",
+  "icons": [{ "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml" }]
+}

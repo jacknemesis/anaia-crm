@@ -1,0 +1,8 @@
+/bin/
+/data/
+/.data/
+/web/dist/*
+!/web/dist/.gitkeep
+.env
+*.local.*
+.DS_Store

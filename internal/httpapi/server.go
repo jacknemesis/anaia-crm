@@ -1,0 +1,727 @@
+// Package httpapi expone el módulo contable por HTTP y sirve la interfaz web.
+package httpapi
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"log/slog"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/jacknemesis/anaia-crm/internal/contable"
+	"github.com/jacknemesis/anaia-crm/internal/store"
+)
+
+type Server struct {
+	st          *store.Store
+	web         fs.FS
+	uploads     string
+	cookieSecure bool
+	loc         *time.Location
+}
+
+func New(st *store.Store, web fs.FS, uploads string, cookieSecure bool) *Server {
+	loc, err := time.LoadLocation("America/Bogota")
+	if err != nil {
+		loc = time.FixedZone("COT", -5*3600)
+	}
+	return &Server{st: st, web: web, uploads: uploads, cookieSecure: cookieSecure, loc: loc}
+}
+
+type ctxKey struct{}
+
+func usuario(r *http.Request) store.Usuario { return r.Context().Value(ctxKey{}).(store.Usuario) }
+
+func (s *Server) Handler() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
+		if err := s.st.DB.PingContext(r.Context()); err != nil {
+			http.Error(w, "db", http.StatusServiceUnavailable)
+			return
+		}
+		w.Write([]byte("ok"))
+	})
+	mux.HandleFunc("GET /api/usuarios/login", s.usuariosLogin)
+	mux.HandleFunc("POST /api/login", s.login)
+	mux.HandleFunc("POST /api/logout", s.logout)
+
+	todos := []string{"socia", "staff", "turno"}
+	equipo := []string{"socia", "staff"}
+	socias := []string{"socia"}
+	h := func(pat string, roles []string, f http.HandlerFunc) { mux.Handle(pat, s.auth(roles, f)) }
+
+	h("GET /api/me", todos, s.me)
+	h("GET /api/catalogo", todos, s.catalogo)
+	h("GET /api/resumen", todos, s.resumen)
+	h("GET /api/movimientos", todos, s.movimientos)
+	h("POST /api/movimientos", todos, s.crearMovimiento)
+	h("POST /api/traslados", equipo, s.traslado)
+	h("GET /api/arqueo", todos, s.prepararArqueo)
+	h("POST /api/arqueo", todos, s.guardarArqueo)
+	h("GET /api/comprobantes/{nombre}", todos, s.comprobante)
+	h("POST /api/saldos-reales", socias, s.saldoReal)
+	h("GET /api/cierres/{mes}", socias, s.verCierre)
+	h("POST /api/cierres/{mes}", socias, s.cerrar)
+	h("GET /api/ajustes", socias, s.ajustes)
+	h("PUT /api/ajustes/config", socias, s.guardarConfig)
+	h("PUT /api/ajustes/socios/{id}", socias, s.guardarSocio)
+	h("POST /api/ajustes/categorias", socias, s.guardarCategoria)
+	h("PUT /api/ajustes/saldos-iniciales", socias, s.saldosIniciales)
+	h("POST /api/ajustes/usuarios", socias, s.crearUsuario)
+	h("PUT /api/ajustes/usuarios/{id}", socias, s.actualizarUsuario)
+
+	mux.Handle("/", s.static())
+	return logRequests(securityHeaders(mux))
+}
+
+// ---------- utilidades ----------
+
+func writeJSON(w http.ResponseWriter, code int, v any) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(code)
+	json.NewEncoder(w).Encode(v)
+}
+
+func fail(w http.ResponseWriter, code int, msg string) { writeJSON(w, code, map[string]string{"error": msg}) }
+
+func failErr(w http.ResponseWriter, err error) {
+	switch {
+	case errors.Is(err, store.ErrNoAutorizado):
+		fail(w, http.StatusUnauthorized, err.Error())
+	case errors.Is(err, store.ErrMesCerrado):
+		fail(w, http.StatusConflict, err.Error())
+	default:
+		slog.Error("api", "err", err)
+		fail(w, http.StatusBadRequest, err.Error())
+	}
+}
+
+func decode(r *http.Request, v any) error {
+	dec := json.NewDecoder(io.LimitReader(r.Body, 1<<20))
+	if err := dec.Decode(v); err != nil {
+		return fmt.Errorf("datos inválidos: %w", err)
+	}
+	return nil
+}
+
+func (s *Server) hoy() time.Time {
+	n := time.Now().In(s.loc)
+	return time.Date(n.Year(), n.Month(), n.Day(), 0, 0, 0, 0, time.UTC)
+}
+
+func (s *Server) fecha(v string) (time.Time, error) {
+	if v == "" {
+		return s.hoy(), nil
+	}
+	t, err := time.Parse("2006-01-02", v)
+	if err != nil {
+		return t, fmt.Errorf("fecha inválida %q", v)
+	}
+	return t, nil
+}
+
+func (s *Server) mes(r *http.Request, v string) (contable.Mes, error) {
+	if v == "" {
+		return contable.MesDe(s.hoy()), nil
+	}
+	return contable.ParseMes(v)
+}
+
+func securityHeaders(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("Referrer-Policy", "same-origin")
+		w.Header().Set("X-Frame-Options", "DENY")
+		next.ServeHTTP(w, r)
+	})
+}
+
+func logRequests(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		t := time.Now()
+		next.ServeHTTP(w, r)
+		if strings.HasPrefix(r.URL.Path, "/api/") {
+			slog.Info("http", "m", r.Method, "p", r.URL.Path, "ms", time.Since(t).Milliseconds())
+		}
+	})
+}
+
+// ---------- sesión ----------
+
+const cookie = "anaia_sesion"
+
+func (s *Server) auth(roles []string, next http.HandlerFunc) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		c, err := r.Cookie(cookie)
+		if err != nil {
+			fail(w, http.StatusUnauthorized, "inicia sesión")
+			return
+		}
+		u, err := s.st.UsuarioPorToken(r.Context(), c.Value)
+		if err != nil {
+			fail(w, http.StatusUnauthorized, "tu sesión terminó, vuelve a entrar")
+			return
+		}
+		ok := false
+		for _, rol := range roles {
+			ok = ok || rol == u.Rol
+		}
+		if !ok {
+			fail(w, http.StatusForbidden, "tu usuario no tiene acceso a esta sección")
+			return
+		}
+		next(w, r.WithContext(context.WithValue(r.Context(), ctxKey{}, u)))
+	})
+}
+
+func (s *Server) usuariosLogin(w http.ResponseWriter, r *http.Request) {
+	us, err := s.st.Usuarios(r.Context(), true)
+	if err != nil {
+		failErr(w, err)
+		return
+	}
+	type pub struct {
+		ID     int64  `json:"id"`
+		Nombre string `json:"nombre"`
+	}
+	out := []pub{}
+	for _, u := range us {
+		out = append(out, pub{u.ID, u.Nombre})
+	}
+	writeJSON(w, 200, out)
+}
+
+func (s *Server) login(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		UsuarioID int64  `json:"usuario_id"`
+		PIN       string `json:"pin"`
+	}
+	if err := decode(r, &in); err != nil {
+		failErr(w, err)
+		return
+	}
+	time.Sleep(300 * time.Millisecond) // frena intentos de adivinar el PIN
+	tok, u, err := s.st.Login(r.Context(), in.UsuarioID, in.PIN)
+	if err != nil {
+		failErr(w, err)
+		return
+	}
+	http.SetCookie(w, &http.Cookie{Name: cookie, Value: tok, Path: "/", HttpOnly: true, Secure: s.cookieSecure,
+		SameSite: http.SameSiteLaxMode, MaxAge: 30 * 24 * 3600})
+	writeJSON(w, 200, u)
+}
+
+func (s *Server) logout(w http.ResponseWriter, r *http.Request) {
+	if c, err := r.Cookie(cookie); err == nil {
+		s.st.Logout(r.Context(), c.Value)
+	}
+	http.SetCookie(w, &http.Cookie{Name: cookie, Value: "", Path: "/", MaxAge: -1})
+	writeJSON(w, 200, map[string]bool{"ok": true})
+}
+
+func (s *Server) me(w http.ResponseWriter, r *http.Request) { writeJSON(w, 200, usuario(r)) }
+
+// ---------- lectura ----------
+
+func (s *Server) cuentasVisibles(ctx context.Context, u store.Usuario) ([]store.Cuenta, error) {
+	cs, err := s.st.Cuentas(ctx)
+	if err != nil || u.Rol != "turno" {
+		return cs, err
+	}
+	var out []store.Cuenta
+	for _, c := range cs {
+		if c.Clave == "caja" {
+			out = append(out, c)
+		}
+	}
+	return out, nil
+}
+
+func (s *Server) catalogo(w http.ResponseWriter, r *http.Request) {
+	u := usuario(r)
+	cs, err := s.cuentasVisibles(r.Context(), u)
+	if err != nil {
+		failErr(w, err)
+		return
+	}
+	cats, err := s.st.Categorias(r.Context())
+	if err != nil {
+		failErr(w, err)
+		return
+	}
+	out := map[string]any{"cuentas": cs, "categorias": cats, "hoy": s.hoy().Format("2006-01-02"), "bolsillos": []store.Bolsillo{}}
+	if u.EsSocia() {
+		b, err := s.st.Bolsillos(r.Context())
+		if err != nil {
+			failErr(w, err)
+			return
+		}
+		out["bolsillos"] = b
+	}
+	writeJSON(w, 200, out)
+}
+
+func (s *Server) resumen(w http.ResponseWriter, r *http.Request) {
+	u := usuario(r)
+	ctx := r.Context()
+	mes, err := s.mes(r, r.URL.Query().Get("mes"))
+	if err != nil {
+		failErr(w, err)
+		return
+	}
+	cuentas, err := s.st.Cuentas(ctx)
+	if err != nil {
+		failErr(w, err)
+		return
+	}
+	bols, err := s.st.Bolsillos(ctx)
+	if err != nil {
+		failErr(w, err)
+		return
+	}
+	var sc, sb []int64
+	for _, c := range cuentas {
+		sc = append(sc, c.Saldo)
+	}
+	for _, b := range bols {
+		sb = append(sb, b.Saldo)
+	}
+	inv := contable.CalcularInvariante(sc, sb)
+	res, err := s.st.Resultado(ctx, mes)
+	if err != nil {
+		failErr(w, err)
+		return
+	}
+	gastos, err := s.st.GastosPorCategoria(ctx, mes)
+	if err != nil {
+		failErr(w, err)
+		return
+	}
+	alertas, err := s.st.Alertas(ctx, mes, cuentas, inv)
+	if err != nil {
+		failErr(w, err)
+		return
+	}
+	cerrado, _ := s.st.MesCerrado(ctx, mes)
+	out := map[string]any{"mes": mes, "cerrado": cerrado, "resultado": res, "gastos": gastos}
+	switch u.Rol {
+	case "socia":
+		out["cuentas"], out["bolsillos"], out["invariante"], out["alertas"] = cuentas, bols, inv, alertas
+	case "staff":
+		out["cuentas"] = cuentas
+	case "turno":
+		vis, _ := s.cuentasVisibles(ctx, u)
+		out = map[string]any{"mes": mes, "cerrado": cerrado, "cuentas": vis}
+	}
+	if arq, err := s.st.Arqueos(ctx, 5); err == nil {
+		out["arqueos"] = arq
+	}
+	writeJSON(w, 200, out)
+}
+
+func (s *Server) movimientos(w http.ResponseWriter, r *http.Request) {
+	u := usuario(r)
+	mes, err := s.mes(r, r.URL.Query().Get("mes"))
+	if err != nil {
+		failErr(w, err)
+		return
+	}
+	ms, err := s.st.Movimientos(r.Context(), mes, u.Rol == "turno", !u.EsSocia())
+	if err != nil {
+		failErr(w, err)
+		return
+	}
+	writeJSON(w, 200, ms)
+}
+
+// ---------- escritura ----------
+
+var imagenes = map[string]string{"image/jpeg": ".jpg", "image/png": ".png", "image/webp": ".webp", "image/heic": ".heic", "application/pdf": ".pdf"}
+
+func (s *Server) crearMovimiento(w http.ResponseWriter, r *http.Request) {
+	u := usuario(r)
+	if err := r.ParseMultipartForm(12 << 20); err != nil {
+		fail(w, 400, "el comprobante pesa más de 12 MB o el formulario llegó incompleto")
+		return
+	}
+	f := r.FormValue
+	num := func(k string) int64 { n, _ := strconv.ParseInt(strings.ReplaceAll(f(k), ".", ""), 10, 64); return n }
+	fecha, err := s.fecha(f("fecha_pago"))
+	if err != nil {
+		failErr(w, err)
+		return
+	}
+	m := store.NuevoMovimiento{
+		Tipo: contable.Tipo(f("tipo")), CuentaID: num("cuenta_id"), BolsilloID: num("bolsillo_id"),
+		CategoriaID: num("categoria_id"), Monto: num("monto"), Signo: int(num("signo")), FechaPago: fecha,
+		Descripcion: strings.TrimSpace(f("descripcion")), RegistradoPor: u.ID,
+	}
+	if v := f("mes_contable"); v != "" {
+		if m.MesContable, err = contable.ParseMes(v); err != nil {
+			failErr(w, err)
+			return
+		}
+	}
+	// Permisos por rol (brief 4.2).
+	if !u.EsSocia() {
+		switch m.Tipo {
+		case contable.RetiroUtilidad, contable.Ajuste:
+			fail(w, 403, "solo las socias registran retiros de utilidades y ajustes")
+			return
+		}
+		m.BolsilloID = 0
+	}
+	if u.Rol == "turno" {
+		cs, _ := s.cuentasVisibles(r.Context(), u)
+		if len(cs) == 0 || m.CuentaID != cs[0].ID || m.Tipo != contable.Gasto {
+			fail(w, 403, "en turno solo se registran gastos de la caja")
+			return
+		}
+	}
+	if file, hdr, err := r.FormFile("comprobante"); err == nil {
+		defer file.Close()
+		ext, ok := imagenes[hdr.Header.Get("Content-Type")]
+		if !ok {
+			fail(w, 400, "el comprobante debe ser una foto (JPG, PNG, WEBP, HEIC) o un PDF")
+			return
+		}
+		b := make([]byte, 12)
+		rand.Read(b)
+		nombre := time.Now().Format("20060102") + "-" + hex.EncodeToString(b) + ext
+		dst, err := os.Create(filepath.Join(s.uploads, nombre))
+		if err != nil {
+			failErr(w, err)
+			return
+		}
+		if _, err := io.Copy(dst, file); err != nil {
+			dst.Close()
+			failErr(w, err)
+			return
+		}
+		dst.Close()
+		m.Comprobante = nombre
+	}
+	id, err := s.st.Registrar(r.Context(), m)
+	if err != nil {
+		failErr(w, err)
+		return
+	}
+	writeJSON(w, 201, map[string]int64{"id": id})
+}
+
+func (s *Server) comprobante(w http.ResponseWriter, r *http.Request) {
+	nombre := filepath.Base(r.PathValue("nombre"))
+	w.Header().Set("Cache-Control", "private, max-age=86400")
+	http.ServeFile(w, r, filepath.Join(s.uploads, nombre))
+}
+
+func (s *Server) traslado(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Origen, Destino, Monto int64
+		Fecha, Descripcion    string
+	}
+	if err := decode(r, &in); err != nil {
+		failErr(w, err)
+		return
+	}
+	fecha, err := s.fecha(in.Fecha)
+	if err != nil {
+		failErr(w, err)
+		return
+	}
+	if err := s.st.Trasladar(r.Context(), in.Origen, in.Destino, in.Monto, fecha, in.Descripcion, usuario(r).ID); err != nil {
+		failErr(w, err)
+		return
+	}
+	writeJSON(w, 201, map[string]bool{"ok": true})
+}
+
+func (s *Server) prepararArqueo(w http.ResponseWriter, r *http.Request) {
+	fecha, err := s.fecha(r.URL.Query().Get("fecha"))
+	if err != nil {
+		failErr(w, err)
+		return
+	}
+	a, err := s.st.PrepararArqueo(r.Context(), fecha)
+	if err != nil {
+		failErr(w, err)
+		return
+	}
+	writeJSON(w, 200, map[string]any{"fecha": fecha.Format("2006-01-02"), "arqueo": a, "esperado": a.Esperado()})
+}
+
+func (s *Server) guardarArqueo(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Fecha string          `json:"fecha"`
+		Arq   contable.Arqueo `json:"arqueo"`
+		Nota  string          `json:"nota"`
+	}
+	if err := decode(r, &in); err != nil {
+		failErr(w, err)
+		return
+	}
+	fecha, err := s.fecha(in.Fecha)
+	if err != nil {
+		failErr(w, err)
+		return
+	}
+	if in.Arq.Diferencia() != 0 && strings.TrimSpace(in.Nota) == "" {
+		fail(w, 400, "la caja no cuadra: escribe una nota con lo que pasó")
+		return
+	}
+	if err := s.st.GuardarArqueo(r.Context(), fecha, in.Arq, in.Nota, usuario(r).ID); err != nil {
+		failErr(w, err)
+		return
+	}
+	writeJSON(w, 201, map[string]int64{"diferencia": in.Arq.Diferencia()})
+}
+
+func (s *Server) saldoReal(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		CuentaID int64  `json:"cuenta_id"`
+		Monto    int64  `json:"monto"`
+		Fecha    string `json:"fecha"`
+	}
+	if err := decode(r, &in); err != nil {
+		failErr(w, err)
+		return
+	}
+	fecha, err := s.fecha(in.Fecha)
+	if err != nil {
+		failErr(w, err)
+		return
+	}
+	if err := s.st.RegistrarSaldoReal(r.Context(), in.CuentaID, in.Monto, fecha, usuario(r).ID); err != nil {
+		failErr(w, err)
+		return
+	}
+	writeJSON(w, 201, map[string]bool{"ok": true})
+}
+
+func manuales(r *http.Request) store.ManualesCierre {
+	q := r.URL.Query()
+	n := func(k string) int64 { v, _ := strconv.ParseInt(q.Get(k), 10, 64); return v }
+	return store.ManualesCierre{Reinversion: n("reinversion"), AhorroEmpleada: n("ahorro_empleada"), AbonoDeuda: n("abono_deuda")}
+}
+
+func (s *Server) verCierre(w http.ResponseWriter, r *http.Request) {
+	mes, err := contable.ParseMes(r.PathValue("mes"))
+	if err != nil {
+		failErr(w, err)
+		return
+	}
+	v, err := s.st.VerCierre(r.Context(), mes, manuales(r))
+	if err != nil {
+		failErr(w, err)
+		return
+	}
+	writeJSON(w, 200, v)
+}
+
+func (s *Server) cerrar(w http.ResponseWriter, r *http.Request) {
+	mes, err := contable.ParseMes(r.PathValue("mes"))
+	if err != nil {
+		failErr(w, err)
+		return
+	}
+	if mes >= contable.MesDe(s.hoy()) {
+		fail(w, 400, "solo se cierran meses que ya terminaron")
+		return
+	}
+	var man store.ManualesCierre
+	if err := decode(r, &man); err != nil {
+		failErr(w, err)
+		return
+	}
+	v, err := s.st.Cerrar(r.Context(), mes, man, usuario(r).ID)
+	if err != nil {
+		failErr(w, err)
+		return
+	}
+	writeJSON(w, 200, v)
+}
+
+// ---------- ajustes ----------
+
+func (s *Server) ajustes(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	cfg, err1 := s.st.Config(ctx)
+	socios, err2 := s.st.Socios(ctx)
+	us, err3 := s.st.Usuarios(ctx, false)
+	cats, err4 := s.st.Categorias(ctx)
+	cs, err5 := s.st.Cuentas(ctx)
+	bs, err6 := s.st.Bolsillos(ctx)
+	if err := errors.Join(err1, err2, err3, err4, err5, err6); err != nil {
+		failErr(w, err)
+		return
+	}
+	writeJSON(w, 200, map[string]any{"config": cfg, "socios": socios, "usuarios": us, "categorias": cats, "cuentas": cs, "bolsillos": bs})
+}
+
+func (s *Server) guardarConfig(w http.ResponseWriter, r *http.Request) {
+	var in map[string]string
+	if err := decode(r, &in); err != nil {
+		failErr(w, err)
+		return
+	}
+	permitidas := map[string]bool{"diezmo_pct_bp": true, "fecha_corte": true}
+	for k, v := range in {
+		if !permitidas[k] {
+			fail(w, 400, "ajuste desconocido: "+k)
+			return
+		}
+		if err := s.st.GuardarConfig(r.Context(), k, v); err != nil {
+			failErr(w, err)
+			return
+		}
+	}
+	writeJSON(w, 200, map[string]bool{"ok": true})
+}
+
+func (s *Server) guardarSocio(w http.ResponseWriter, r *http.Request) {
+	id, _ := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	var in struct {
+		PctBP  *int64 `json:"pct_bp"`
+		Sueldo *int64 `json:"sueldo_mensual"`
+	}
+	if err := decode(r, &in); err != nil {
+		failErr(w, err)
+		return
+	}
+	if in.PctBP != nil && (*in.PctBP < 0 || *in.PctBP > 10000) {
+		fail(w, 400, "el porcentaje va entre 0 y 100")
+		return
+	}
+	if err := s.st.ActualizarSocio(r.Context(), id, in.PctBP, in.Sueldo); err != nil {
+		failErr(w, err)
+		return
+	}
+	writeJSON(w, 200, map[string]bool{"ok": true})
+}
+
+func (s *Server) guardarCategoria(w http.ResponseWriter, r *http.Request) {
+	var c store.Categoria
+	if err := decode(r, &c); err != nil {
+		failErr(w, err)
+		return
+	}
+	if strings.TrimSpace(c.Nombre) == "" {
+		fail(w, 400, "escribe el nombre de la categoría")
+		return
+	}
+	if err := s.st.GuardarCategoria(r.Context(), c); err != nil {
+		failErr(w, err)
+		return
+	}
+	writeJSON(w, 200, map[string]bool{"ok": true})
+}
+
+func (s *Server) saldosIniciales(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Cuentas   map[string]int64 `json:"cuentas"`
+		Bolsillos map[string]int64 `json:"bolsillos"`
+	}
+	if err := decode(r, &in); err != nil {
+		failErr(w, err)
+		return
+	}
+	for tabla, m := range map[string]map[string]int64{"cuenta": in.Cuentas, "bolsillo": in.Bolsillos} {
+		for k, v := range m {
+			id, _ := strconv.ParseInt(k, 10, 64)
+			if err := s.st.GuardarSaldoInicial(r.Context(), tabla, id, v); err != nil {
+				failErr(w, err)
+				return
+			}
+		}
+	}
+	writeJSON(w, 200, map[string]bool{"ok": true})
+}
+
+func validarPIN(pin string) error {
+	if len(pin) < 4 || len(pin) > 8 {
+		return errors.New("el PIN debe tener entre 4 y 8 dígitos")
+	}
+	for _, c := range pin {
+		if c < '0' || c > '9' {
+			return errors.New("el PIN solo lleva números")
+		}
+	}
+	return nil
+}
+
+func (s *Server) crearUsuario(w http.ResponseWriter, r *http.Request) {
+	var in struct{ Nombre, Rol, PIN string }
+	if err := decode(r, &in); err != nil {
+		failErr(w, err)
+		return
+	}
+	if in.Rol != "socia" && in.Rol != "staff" && in.Rol != "turno" {
+		fail(w, 400, "rol inválido")
+		return
+	}
+	if err := validarPIN(in.PIN); err != nil {
+		failErr(w, err)
+		return
+	}
+	if err := s.st.CrearUsuario(r.Context(), strings.TrimSpace(in.Nombre), in.Rol, in.PIN); err != nil {
+		failErr(w, err)
+		return
+	}
+	writeJSON(w, 201, map[string]bool{"ok": true})
+}
+
+func (s *Server) actualizarUsuario(w http.ResponseWriter, r *http.Request) {
+	id, _ := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	var in struct {
+		PIN    string `json:"pin"`
+		Activo *bool  `json:"activo"`
+	}
+	if err := decode(r, &in); err != nil {
+		failErr(w, err)
+		return
+	}
+	if in.PIN != "" {
+		if err := validarPIN(in.PIN); err != nil {
+			failErr(w, err)
+			return
+		}
+	}
+	if in.Activo != nil && !*in.Activo && id == usuario(r).ID {
+		fail(w, 400, "no puedes desactivar tu propio usuario")
+		return
+	}
+	if err := s.st.ActualizarUsuario(r.Context(), id, in.PIN, in.Activo); err != nil {
+		failErr(w, err)
+		return
+	}
+	writeJSON(w, 200, map[string]bool{"ok": true})
+}
+
+// ---------- estáticos (SPA) ----------
+
+func (s *Server) static() http.Handler {
+	files := http.FileServer(http.FS(s.web))
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		p := strings.TrimPrefix(r.URL.Path, "/")
+		if p == "" {
+			p = "index.html"
+		}
+		if _, err := fs.Stat(s.web, p); err != nil {
+			r.URL.Path = "/" // rutas del cliente → index.html
+		}
+		if strings.HasSuffix(p, ".html") || r.URL.Path == "/" {
+			w.Header().Set("Cache-Control", "no-cache")
+		}
+		files.ServeHTTP(w, r)
+	})
+}

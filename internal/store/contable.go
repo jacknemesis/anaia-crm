@@ -1,0 +1,854 @@
+package store
+
+import (
+	"context"
+	"crypto/rand"
+	"database/sql"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strconv"
+	"time"
+
+	"github.com/jacknemesis/anaia-crm/internal/contable"
+	"golang.org/x/crypto/bcrypt"
+)
+
+var (
+	ErrNoAutorizado = errors.New("usuario o PIN incorrecto")
+	ErrMesCerrado   = errors.New("ese mes contable ya está cerrado: registra la corrección como ajuste en un mes abierto")
+	ErrNoExiste     = errors.New("no existe")
+)
+
+// ---------- usuarios y sesiones ----------
+
+type Usuario struct {
+	ID     int64  `json:"id"`
+	Nombre string `json:"nombre"`
+	Rol    string `json:"rol"` // socia | staff | turno
+	Activo bool   `json:"activo"`
+}
+
+func (u Usuario) EsSocia() bool { return u.Rol == "socia" }
+
+func (s *Store) Usuarios(ctx context.Context, soloActivos bool) ([]Usuario, error) {
+	q := `SELECT id,nombre,rol,activo FROM usuario`
+	if soloActivos {
+		q += ` WHERE activo`
+	}
+	rows, err := s.DB.QueryContext(ctx, q+` ORDER BY FIELD(rol,'socia','staff','turno'), nombre`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Usuario
+	for rows.Next() {
+		var u Usuario
+		if err := rows.Scan(&u.ID, &u.Nombre, &u.Rol, &u.Activo); err != nil {
+			return nil, err
+		}
+		out = append(out, u)
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) Login(ctx context.Context, usuarioID int64, pin string) (string, Usuario, error) {
+	var u Usuario
+	var hash string
+	err := s.DB.QueryRowContext(ctx, `SELECT id,nombre,rol,activo,pin_hash FROM usuario WHERE id=? AND activo`, usuarioID).
+		Scan(&u.ID, &u.Nombre, &u.Rol, &u.Activo, &hash)
+	if err != nil || bcrypt.CompareHashAndPassword([]byte(hash), []byte(pin)) != nil {
+		return "", u, ErrNoAutorizado
+	}
+	b := make([]byte, 32)
+	rand.Read(b)
+	tok := hex.EncodeToString(b)
+	_, err = s.DB.ExecContext(ctx, `INSERT INTO sesion(token,usuario_id,expira_en) VALUES (?,?,?)`, tok, u.ID, time.Now().Add(30*24*time.Hour))
+	return tok, u, err
+}
+
+func (s *Store) UsuarioPorToken(ctx context.Context, tok string) (Usuario, error) {
+	var u Usuario
+	err := s.DB.QueryRowContext(ctx, `SELECT u.id,u.nombre,u.rol,u.activo FROM sesion s JOIN usuario u ON u.id=s.usuario_id
+		WHERE s.token=? AND s.expira_en>NOW() AND u.activo`, tok).Scan(&u.ID, &u.Nombre, &u.Rol, &u.Activo)
+	if err != nil {
+		return u, ErrNoAutorizado
+	}
+	return u, nil
+}
+
+func (s *Store) Logout(ctx context.Context, tok string) error {
+	_, err := s.DB.ExecContext(ctx, `DELETE FROM sesion WHERE token=?`, tok)
+	return err
+}
+
+func (s *Store) CrearUsuario(ctx context.Context, nombre, rol, pin string) error {
+	hash, err := bcrypt.GenerateFromPassword([]byte(pin), bcrypt.DefaultCost)
+	if err != nil {
+		return err
+	}
+	_, err = s.DB.ExecContext(ctx, `INSERT INTO usuario(nombre,rol,pin_hash) VALUES (?,?,?)`, nombre, rol, hash)
+	return err
+}
+
+func (s *Store) ActualizarUsuario(ctx context.Context, id int64, pin string, activo *bool) error {
+	if pin != "" {
+		hash, err := bcrypt.GenerateFromPassword([]byte(pin), bcrypt.DefaultCost)
+		if err != nil {
+			return err
+		}
+		if _, err := s.DB.ExecContext(ctx, `UPDATE usuario SET pin_hash=? WHERE id=?`, hash, id); err != nil {
+			return err
+		}
+	}
+	if activo != nil {
+		if _, err := s.DB.ExecContext(ctx, `UPDATE usuario SET activo=? WHERE id=?`, *activo, id); err != nil {
+			return err
+		}
+		if !*activo {
+			s.DB.ExecContext(ctx, `DELETE FROM sesion WHERE usuario_id=?`, id)
+		}
+	}
+	return nil
+}
+
+// ---------- catálogo ----------
+
+type Cuenta struct {
+	ID           int64  `json:"id"`
+	Clave        string `json:"clave"`
+	Nombre       string `json:"nombre"`
+	Tipo         string `json:"tipo"`
+	SaldoInicial int64  `json:"saldo_inicial"`
+	Saldo        int64  `json:"saldo"`
+	SaldoReal    *int64 `json:"saldo_real"`
+	FechaReal    string `json:"fecha_real,omitempty"`
+}
+
+func (s *Store) Cuentas(ctx context.Context) ([]Cuenta, error) {
+	rows, err := s.DB.QueryContext(ctx, `
+		SELECT c.id,c.clave,c.nombre,c.tipo,c.saldo_inicial,
+		  c.saldo_inicial + COALESCE((SELECT SUM(m.signo*m.monto) FROM movimiento m WHERE m.cuenta_id=c.id),0),
+		  (SELECT r.monto FROM saldo_real r WHERE r.cuenta_id=c.id ORDER BY r.fecha DESC, r.id DESC LIMIT 1),
+		  (SELECT DATE_FORMAT(r.fecha,'%Y-%m-%d') FROM saldo_real r WHERE r.cuenta_id=c.id ORDER BY r.fecha DESC, r.id DESC LIMIT 1)
+		FROM cuenta c ORDER BY c.orden`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Cuenta
+	for rows.Next() {
+		var c Cuenta
+		var real sql.NullInt64
+		var fecha sql.NullString
+		if err := rows.Scan(&c.ID, &c.Clave, &c.Nombre, &c.Tipo, &c.SaldoInicial, &c.Saldo, &real, &fecha); err != nil {
+			return nil, err
+		}
+		if real.Valid {
+			c.SaldoReal = &real.Int64
+			c.FechaReal = fecha.String
+		}
+		out = append(out, c)
+	}
+	return out, rows.Err()
+}
+
+type Bolsillo struct {
+	ID           int64  `json:"id"`
+	Clave        string `json:"clave"`
+	Nombre       string `json:"nombre"`
+	SocioID      *int64 `json:"socio_id"`
+	SaldoInicial int64  `json:"saldo_inicial"`
+	Saldo        int64  `json:"saldo"`
+}
+
+func (s *Store) Bolsillos(ctx context.Context) ([]Bolsillo, error) {
+	rows, err := s.DB.QueryContext(ctx, `
+		SELECT b.id,b.clave,b.nombre,b.socio_id,b.saldo_inicial,
+		  b.saldo_inicial + COALESCE((SELECT SUM(m.signo*m.monto) FROM movimiento m
+		    WHERE m.bolsillo_id=b.id AND m.tipo IN ('retiro_utilidad','asignacion_bolsillo','ajuste')),0)
+		FROM bolsillo b ORDER BY b.orden`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Bolsillo
+	for rows.Next() {
+		var b Bolsillo
+		var socio sql.NullInt64
+		if err := rows.Scan(&b.ID, &b.Clave, &b.Nombre, &socio, &b.SaldoInicial, &b.Saldo); err != nil {
+			return nil, err
+		}
+		if socio.Valid {
+			b.SocioID = &socio.Int64
+		}
+		out = append(out, b)
+	}
+	return out, rows.Err()
+}
+
+type Categoria struct {
+	ID            int64             `json:"id"`
+	Nombre        string            `json:"nombre"`
+	EsFijoMensual bool              `json:"es_fijo_mensual"`
+	ReglaMes      contable.ReglaMes `json:"regla_mes"`
+	TopeMensual   *int64            `json:"tope_mensual"`
+	TipoMov       contable.Tipo     `json:"tipo_mov"`
+	Activa        bool              `json:"activa"`
+}
+
+func (s *Store) Categorias(ctx context.Context) ([]Categoria, error) {
+	rows, err := s.DB.QueryContext(ctx, `SELECT id,nombre,es_fijo_mensual,regla_mes,tope_mensual,tipo_mov,activa FROM categoria_gasto ORDER BY orden,nombre`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Categoria
+	for rows.Next() {
+		var c Categoria
+		var tope sql.NullInt64
+		if err := rows.Scan(&c.ID, &c.Nombre, &c.EsFijoMensual, &c.ReglaMes, &tope, &c.TipoMov, &c.Activa); err != nil {
+			return nil, err
+		}
+		if tope.Valid {
+			c.TopeMensual = &tope.Int64
+		}
+		out = append(out, c)
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) categoria(ctx context.Context, id int64) (Categoria, error) {
+	cs, err := s.Categorias(ctx)
+	if err != nil {
+		return Categoria{}, err
+	}
+	for _, c := range cs {
+		if c.ID == id {
+			return c, nil
+		}
+	}
+	return Categoria{}, fmt.Errorf("categoría %d: %w", id, ErrNoExiste)
+}
+
+func (s *Store) GuardarCategoria(ctx context.Context, c Categoria) error {
+	if c.ReglaMes != contable.MismoMes && c.ReglaMes != contable.MesAnterior {
+		return errors.New("regla de mes inválida")
+	}
+	if c.TipoMov == "" {
+		c.TipoMov = contable.Gasto
+	}
+	if c.ID == 0 {
+		_, err := s.DB.ExecContext(ctx, `INSERT INTO categoria_gasto(nombre,es_fijo_mensual,regla_mes,tope_mensual,tipo_mov,orden)
+			VALUES (?,?,?,?,?,(SELECT COALESCE(MAX(orden),0)+1 FROM categoria_gasto c2))`,
+			c.Nombre, c.EsFijoMensual, c.ReglaMes, c.TopeMensual, c.TipoMov)
+		return err
+	}
+	_, err := s.DB.ExecContext(ctx, `UPDATE categoria_gasto SET nombre=?,es_fijo_mensual=?,regla_mes=?,tope_mensual=?,tipo_mov=?,activa=? WHERE id=?`,
+		c.Nombre, c.EsFijoMensual, c.ReglaMes, c.TopeMensual, c.TipoMov, c.Activa, c.ID)
+	return err
+}
+
+type Socio struct {
+	ID            int64  `json:"id"`
+	Nombre        string `json:"nombre"`
+	UsuarioID     *int64 `json:"usuario_id"`
+	PctBP         *int64 `json:"pct_bp"`
+	SueldoMensual *int64 `json:"sueldo_mensual"`
+}
+
+func (s *Store) Socios(ctx context.Context) ([]Socio, error) {
+	rows, err := s.DB.QueryContext(ctx, `SELECT id,nombre,usuario_id,pct_bp,sueldo_mensual FROM socio ORDER BY id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Socio
+	for rows.Next() {
+		var so Socio
+		var uid, pct, sueldo sql.NullInt64
+		if err := rows.Scan(&so.ID, &so.Nombre, &uid, &pct, &sueldo); err != nil {
+			return nil, err
+		}
+		if uid.Valid {
+			so.UsuarioID = &uid.Int64
+		}
+		if pct.Valid {
+			so.PctBP = &pct.Int64
+		}
+		if sueldo.Valid {
+			so.SueldoMensual = &sueldo.Int64
+		}
+		out = append(out, so)
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) ActualizarSocio(ctx context.Context, id int64, pctBP, sueldo *int64) error {
+	_, err := s.DB.ExecContext(ctx, `UPDATE socio SET pct_bp=?, sueldo_mensual=? WHERE id=?`, pctBP, sueldo, id)
+	return err
+}
+
+func (s *Store) Config(ctx context.Context) (map[string]string, error) {
+	rows, err := s.DB.QueryContext(ctx, `SELECT clave,valor FROM config`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]string{}
+	for rows.Next() {
+		var k, v string
+		rows.Scan(&k, &v)
+		out[k] = v
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) GuardarConfig(ctx context.Context, clave, valor string) error {
+	_, err := s.DB.ExecContext(ctx, `INSERT INTO config(clave,valor) VALUES (?,?) ON DUPLICATE KEY UPDATE valor=VALUES(valor)`, clave, valor)
+	return err
+}
+
+func (s *Store) GuardarSaldoInicial(ctx context.Context, tabla string, id, monto int64) error {
+	if tabla != "cuenta" && tabla != "bolsillo" {
+		return errors.New("tabla inválida")
+	}
+	_, err := s.DB.ExecContext(ctx, `UPDATE `+tabla+` SET saldo_inicial=? WHERE id=?`, monto, id)
+	return err
+}
+
+// ---------- movimientos ----------
+
+type NuevoMovimiento struct {
+	Tipo         contable.Tipo
+	CuentaID     int64
+	BolsilloID   int64
+	CategoriaID  int64
+	Monto        int64
+	Signo        int // solo para ajuste
+	FechaPago    time.Time
+	MesContable  contable.Mes // vacío = se calcula con la regla de la categoría
+	Descripcion  string
+	Comprobante  string
+	RegistradoPor int64
+	RelacionadoID int64
+}
+
+func nullable(id int64) any {
+	if id == 0 {
+		return nil
+	}
+	return id
+}
+
+func (s *Store) MesCerrado(ctx context.Context, mes contable.Mes) (bool, error) {
+	var n int
+	err := s.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM cierre_mensual WHERE mes=?`, string(mes)).Scan(&n)
+	return n > 0, err
+}
+
+// Registrar valida y guarda un movimiento. Es el único camino de escritura.
+func (s *Store) Registrar(ctx context.Context, m NuevoMovimiento) (int64, error) {
+	if !m.Tipo.Valido() || m.Tipo == contable.Traslado || m.Tipo == contable.AsignacionBolsillo {
+		return 0, fmt.Errorf("tipo %q no se registra por esta vía", m.Tipo)
+	}
+	if m.Monto <= 0 {
+		return 0, errors.New("el monto debe ser mayor que cero")
+	}
+	if m.Tipo.RequiereCuenta() && m.CuentaID == 0 {
+		return 0, errors.New("elige la cuenta por donde entró o salió la plata")
+	}
+	if m.Tipo == contable.RetiroUtilidad && m.BolsilloID == 0 {
+		return 0, errors.New("un retiro de utilidades necesita el bolsillo de la socia")
+	}
+	signo := m.Tipo.SignoCuenta()
+	if signo == 0 {
+		if m.Signo != 1 && m.Signo != -1 {
+			return 0, errors.New("indica si el ajuste suma o resta")
+		}
+		signo = m.Signo
+	}
+	if m.MesContable == "" {
+		regla := contable.MismoMes
+		if m.CategoriaID != 0 {
+			c, err := s.categoria(ctx, m.CategoriaID)
+			if err != nil {
+				return 0, err
+			}
+			regla = c.ReglaMes
+		}
+		m.MesContable = contable.MesContable(m.FechaPago, regla)
+	}
+	if cerrado, err := s.MesCerrado(ctx, m.MesContable); err != nil {
+		return 0, err
+	} else if cerrado {
+		return 0, ErrMesCerrado
+	}
+	res, err := s.DB.ExecContext(ctx, `INSERT INTO movimiento
+		(tipo,cuenta_id,bolsillo_id,categoria_id,monto,signo,fecha_pago,mes_contable,descripcion,comprobante,registrado_por,movimiento_relacionado_id)
+		VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`,
+		m.Tipo, nullable(m.CuentaID), nullable(m.BolsilloID), nullable(m.CategoriaID), m.Monto, signo,
+		m.FechaPago.Format("2006-01-02"), string(m.MesContable), m.Descripcion, nullIfEmpty(m.Comprobante),
+		m.RegistradoPor, nullable(m.RelacionadoID))
+	if err != nil {
+		return 0, err
+	}
+	return res.LastInsertId()
+}
+
+func nullIfEmpty(s string) any {
+	if s == "" {
+		return nil
+	}
+	return s
+}
+
+// Trasladar mueve plata entre cuentas (ej. vuelto devuelto por transferencia:
+// sale de Bancolombia, entra a Caja). Son dos filas enlazadas.
+func (s *Store) Trasladar(ctx context.Context, origen, destino, monto int64, fecha time.Time, desc string, por int64) error {
+	if origen == destino || origen == 0 || destino == 0 {
+		return errors.New("elige dos cuentas distintas")
+	}
+	if monto <= 0 {
+		return errors.New("el monto debe ser mayor que cero")
+	}
+	mes := contable.MesDe(fecha)
+	if cerrado, _ := s.MesCerrado(ctx, mes); cerrado {
+		return ErrMesCerrado
+	}
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	q := `INSERT INTO movimiento(tipo,cuenta_id,monto,signo,fecha_pago,mes_contable,descripcion,registrado_por,movimiento_relacionado_id)
+		VALUES ('traslado',?,?,?,?,?,?,?,?)`
+	r, err := tx.ExecContext(ctx, q, origen, monto, -1, fecha.Format("2006-01-02"), string(mes), desc, por, nil)
+	if err != nil {
+		return err
+	}
+	salida, _ := r.LastInsertId()
+	r, err = tx.ExecContext(ctx, q, destino, monto, 1, fecha.Format("2006-01-02"), string(mes), desc, por, salida)
+	if err != nil {
+		return err
+	}
+	entrada, _ := r.LastInsertId()
+	if _, err := tx.ExecContext(ctx, `UPDATE movimiento SET movimiento_relacionado_id=? WHERE id=?`, entrada, salida); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+type Movimiento struct {
+	ID           int64  `json:"id"`
+	Tipo         string `json:"tipo"`
+	Cuenta       string `json:"cuenta"`
+	CuentaClave  string `json:"cuenta_clave"`
+	Bolsillo     string `json:"bolsillo"`
+	Categoria    string `json:"categoria"`
+	Monto        int64  `json:"monto"`
+	Signo        int    `json:"signo"`
+	FechaPago    string `json:"fecha_pago"`
+	MesContable  string `json:"mes_contable"`
+	Descripcion  string `json:"descripcion"`
+	Comprobante  string `json:"comprobante"`
+	RegistradoPor string `json:"registrado_por"`
+	Estado       string `json:"estado"`
+	CreadoEn     time.Time `json:"creado_en"`
+}
+
+// Movimientos lista un mes contable. Si soloCaja, solo los de caja (rol turno).
+func (s *Store) Movimientos(ctx context.Context, mes contable.Mes, soloCaja, sinBolsillos bool) ([]Movimiento, error) {
+	q := `SELECT m.id,m.tipo,COALESCE(c.nombre,''),COALESCE(c.clave,''),COALESCE(b.nombre,''),COALESCE(g.nombre,''),
+		m.monto,m.signo,DATE_FORMAT(m.fecha_pago,'%Y-%m-%d'),m.mes_contable,m.descripcion,COALESCE(m.comprobante,''),
+		u.nombre,m.estado,m.creado_en
+		FROM movimiento m
+		LEFT JOIN cuenta c ON c.id=m.cuenta_id
+		LEFT JOIN bolsillo b ON b.id=m.bolsillo_id
+		LEFT JOIN categoria_gasto g ON g.id=m.categoria_id
+		JOIN usuario u ON u.id=m.registrado_por
+		WHERE m.mes_contable=?`
+	if soloCaja {
+		q += ` AND c.clave='caja'`
+	}
+	if sinBolsillos {
+		q += ` AND m.tipo NOT IN ('retiro_utilidad','asignacion_bolsillo')`
+	}
+	rows, err := s.DB.QueryContext(ctx, q+` ORDER BY m.fecha_pago DESC, m.id DESC`, string(mes))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []Movimiento{}
+	for rows.Next() {
+		var m Movimiento
+		if err := rows.Scan(&m.ID, &m.Tipo, &m.Cuenta, &m.CuentaClave, &m.Bolsillo, &m.Categoria, &m.Monto, &m.Signo,
+			&m.FechaPago, &m.MesContable, &m.Descripcion, &m.Comprobante, &m.RegistradoPor, &m.Estado, &m.CreadoEn); err != nil {
+			return nil, err
+		}
+		out = append(out, m)
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) lineas(ctx context.Context, mes contable.Mes) ([]contable.Linea, error) {
+	rows, err := s.DB.QueryContext(ctx, `SELECT tipo,monto,signo,COALESCE(cuenta_id,0),COALESCE(bolsillo_id,0) FROM movimiento WHERE mes_contable=?`, string(mes))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []contable.Linea
+	for rows.Next() {
+		var l contable.Linea
+		if err := rows.Scan(&l.Tipo, &l.Monto, &l.Signo, &l.CuentaID, &l.BolsilloID); err != nil {
+			return nil, err
+		}
+		out = append(out, l)
+	}
+	return out, rows.Err()
+}
+
+type GastoCategoria struct {
+	Categoria string `json:"categoria"`
+	Total     int64  `json:"total"`
+	Veces     int    `json:"veces"`
+}
+
+func (s *Store) GastosPorCategoria(ctx context.Context, mes contable.Mes) ([]GastoCategoria, error) {
+	rows, err := s.DB.QueryContext(ctx, `
+		SELECT COALESCE(g.nombre,'Sin categoría'),
+		  SUM(CASE WHEN m.tipo='reintegro' THEN -m.monto ELSE m.monto END), COUNT(*)
+		FROM movimiento m LEFT JOIN categoria_gasto g ON g.id=m.categoria_id
+		WHERE m.mes_contable=? AND m.tipo IN ('gasto','comision_bold','cargo_bancario','reintegro')
+		GROUP BY g.nombre ORDER BY 2 DESC`, string(mes))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []GastoCategoria{}
+	for rows.Next() {
+		var g GastoCategoria
+		if err := rows.Scan(&g.Categoria, &g.Total, &g.Veces); err != nil {
+			return nil, err
+		}
+		out = append(out, g)
+	}
+	return out, rows.Err()
+}
+
+// ---------- resumen y alertas ----------
+
+type Alerta struct {
+	Nivel   string `json:"nivel"` // aviso | problema
+	Mensaje string `json:"mensaje"`
+}
+
+func (s *Store) Resultado(ctx context.Context, mes contable.Mes) (contable.Resultado, error) {
+	ls, err := s.lineas(ctx, mes)
+	if err != nil {
+		return contable.Resultado{}, err
+	}
+	return contable.EstadoResultados(ls), nil
+}
+
+func (s *Store) Alertas(ctx context.Context, mes contable.Mes, cuentas []Cuenta, inv contable.Invariante) ([]Alerta, error) {
+	out := []Alerta{}
+	cats, err := s.Categorias(ctx)
+	if err != nil {
+		return nil, err
+	}
+	gastos, err := s.GastosPorCategoria(ctx, mes)
+	if err != nil {
+		return nil, err
+	}
+	porCat := map[string]GastoCategoria{}
+	for _, g := range gastos {
+		porCat[g.Categoria] = g
+	}
+	for _, c := range cats {
+		if !c.Activa {
+			continue
+		}
+		g := porCat[c.Nombre]
+		if c.EsFijoMensual && g.Veces == 0 {
+			out = append(out, Alerta{"aviso", fmt.Sprintf("Falta registrar %s en %s", c.Nombre, nombreMes(mes))})
+		}
+		if c.EsFijoMensual && g.Veces > 1 {
+			out = append(out, Alerta{"problema", fmt.Sprintf("%s aparece %d veces en %s: revisa si está duplicado", c.Nombre, g.Veces, nombreMes(mes))})
+		}
+		if c.TopeMensual != nil && g.Total > *c.TopeMensual {
+			out = append(out, Alerta{"problema", fmt.Sprintf("%s supera el tope por %s: el excedente va como retiro de utilidades", c.Nombre, pesos(g.Total-*c.TopeMensual))})
+		}
+	}
+	for _, c := range cuentas {
+		if c.SaldoReal != nil && *c.SaldoReal != c.Saldo {
+			d := *c.SaldoReal - c.Saldo
+			verbo := "sobran"
+			if d < 0 {
+				verbo, d = "faltan", -d
+			}
+			out = append(out, Alerta{"problema", fmt.Sprintf("En %s %s %s frente a lo registrado (corte %s)", c.Nombre, verbo, pesos(d), c.FechaReal)})
+		}
+	}
+	if !inv.Cuadra {
+		out = append(out, Alerta{"problema", fmt.Sprintf("Los bolsillos tienen asignado %s más de lo que hay en las cuentas", pesos(-inv.Operacion))})
+	}
+	var dif int64
+	var fecha string
+	err = s.DB.QueryRowContext(ctx, `SELECT diferencia, DATE_FORMAT(fecha,'%Y-%m-%d') FROM arqueo_caja ORDER BY fecha DESC, id DESC LIMIT 1`).Scan(&dif, &fecha)
+	if err == nil && dif != 0 {
+		out = append(out, Alerta{"aviso", fmt.Sprintf("El último arqueo (%s) quedó con diferencia de %s", fecha, pesos(dif))})
+	}
+	return out, nil
+}
+
+var meses = [...]string{"enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre"}
+
+func nombreMes(m contable.Mes) string {
+	t := m.Inicio()
+	return fmt.Sprintf("%s %d", meses[t.Month()-1], t.Year())
+}
+
+func pesos(n int64) string {
+	neg := n < 0
+	if neg {
+		n = -n
+	}
+	s := strconv.FormatInt(n, 10)
+	var out []byte
+	for i, r := range []byte(s) {
+		if i > 0 && (len(s)-i)%3 == 0 {
+			out = append(out, '.')
+		}
+		out = append(out, r)
+	}
+	if neg {
+		return "−$" + string(out)
+	}
+	return "$" + string(out)
+}
+
+// ---------- arqueo ----------
+
+func (s *Store) PrepararArqueo(ctx context.Context, fecha time.Time) (contable.Arqueo, error) {
+	var a contable.Arqueo
+	err := s.DB.QueryRowContext(ctx, `SELECT contado FROM arqueo_caja WHERE fecha<? ORDER BY fecha DESC, id DESC LIMIT 1`, fecha.Format("2006-01-02")).Scan(&a.SaldoInicial)
+	if errors.Is(err, sql.ErrNoRows) {
+		err = s.DB.QueryRowContext(ctx, `SELECT saldo_inicial FROM cuenta WHERE clave='caja'`).Scan(&a.SaldoInicial)
+	}
+	if err != nil {
+		return a, err
+	}
+	err = s.DB.QueryRowContext(ctx, `
+		SELECT COALESCE(SUM(CASE WHEN m.signo>0 AND m.tipo IN ('venta','abono') THEN m.monto ELSE 0 END),0),
+		       COALESCE(SUM(CASE WHEN m.signo<0 THEN m.monto ELSE 0 END),0)
+		FROM movimiento m JOIN cuenta c ON c.id=m.cuenta_id
+		WHERE c.clave='caja' AND m.fecha_pago=?`, fecha.Format("2006-01-02")).Scan(&a.VentasEfectivo, &a.Vales)
+	return a, err
+}
+
+func (s *Store) GuardarArqueo(ctx context.Context, fecha time.Time, a contable.Arqueo, nota string, por int64) error {
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	f := fecha.Format("2006-01-02")
+	if _, err := tx.ExecContext(ctx, `INSERT INTO arqueo_caja(fecha,usuario_id,saldo_inicial,ventas_efectivo,vales,esperado,contado,diferencia,nota)
+		VALUES (?,?,?,?,?,?,?,?,?)`, f, por, a.SaldoInicial, a.VentasEfectivo, a.Vales, a.Esperado(), a.Contado, a.Diferencia(), nota); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO saldo_real(cuenta_id,fecha,monto,origen,registrado_por)
+		SELECT id,?,?,'arqueo',? FROM cuenta WHERE clave='caja'`, f, a.Contado, por); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+type ArqueoGuardado struct {
+	Fecha      string `json:"fecha"`
+	Usuario    string `json:"usuario"`
+	Esperado   int64  `json:"esperado"`
+	Contado    int64  `json:"contado"`
+	Diferencia int64  `json:"diferencia"`
+	Nota       string `json:"nota"`
+}
+
+func (s *Store) Arqueos(ctx context.Context, limite int) ([]ArqueoGuardado, error) {
+	rows, err := s.DB.QueryContext(ctx, `SELECT DATE_FORMAT(a.fecha,'%Y-%m-%d'),u.nombre,a.esperado,a.contado,a.diferencia,a.nota
+		FROM arqueo_caja a JOIN usuario u ON u.id=a.usuario_id ORDER BY a.fecha DESC, a.id DESC LIMIT ?`, limite)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []ArqueoGuardado{}
+	for rows.Next() {
+		var a ArqueoGuardado
+		if err := rows.Scan(&a.Fecha, &a.Usuario, &a.Esperado, &a.Contado, &a.Diferencia, &a.Nota); err != nil {
+			return nil, err
+		}
+		out = append(out, a)
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) RegistrarSaldoReal(ctx context.Context, cuentaID, monto int64, fecha time.Time, por int64) error {
+	_, err := s.DB.ExecContext(ctx, `INSERT INTO saldo_real(cuenta_id,fecha,monto,origen,registrado_por) VALUES (?,?,?,'manual',?)`,
+		cuentaID, fecha.Format("2006-01-02"), monto, por)
+	return err
+}
+
+// ---------- cierre mensual ----------
+
+type ManualesCierre struct {
+	Reinversion    int64  `json:"reinversion"`
+	AhorroEmpleada int64  `json:"ahorro_empleada"`
+	AbonoDeuda     int64  `json:"abono_deuda"`
+	Nota           string `json:"nota"`
+}
+
+type VistaCierre struct {
+	Mes       contable.Mes       `json:"mes"`
+	Cerrado   bool               `json:"cerrado"`
+	CerradoEn *time.Time         `json:"cerrado_en,omitempty"`
+	Resultado contable.Resultado `json:"resultado"`
+	Gastos    []GastoCategoria   `json:"gastos"`
+	Cascada   *contable.Cascada  `json:"cascada,omitempty"`
+	Error     string             `json:"error,omitempty"`
+	DiezmoPct int64              `json:"diezmo_pct_bp"`
+}
+
+func (s *Store) entradaCierre(ctx context.Context, utilidad int64, man ManualesCierre) (contable.EntradaCierre, error) {
+	cfg, err := s.Config(ctx)
+	if err != nil {
+		return contable.EntradaCierre{}, err
+	}
+	diezmo, _ := strconv.ParseInt(cfg["diezmo_pct_bp"], 10, 64)
+	socios, err := s.Socios(ctx)
+	if err != nil {
+		return contable.EntradaCierre{}, err
+	}
+	bols, err := s.Bolsillos(ctx)
+	if err != nil {
+		return contable.EntradaCierre{}, err
+	}
+	e := contable.EntradaCierre{Utilidad: utilidad, DiezmoPctBP: diezmo,
+		Reinversion: man.Reinversion, AhorroEmpleada: man.AhorroEmpleada, AbonoDeuda: man.AbonoDeuda}
+	for _, so := range socios {
+		sc := contable.Socia{ID: so.ID, Nombre: so.Nombre}
+		if so.PctBP != nil {
+			sc.PctBP = *so.PctBP
+		}
+		for _, b := range bols {
+			if b.SocioID != nil && *b.SocioID == so.ID {
+				sc.Bolsillo = b.ID
+			}
+		}
+		e.Socias = append(e.Socias, sc)
+	}
+	return e, nil
+}
+
+func (s *Store) VerCierre(ctx context.Context, mes contable.Mes, man ManualesCierre) (VistaCierre, error) {
+	v := VistaCierre{Mes: mes}
+	var detalle []byte
+	var en time.Time
+	err := s.DB.QueryRowContext(ctx, `SELECT detalle_json, cerrado_en FROM cierre_mensual WHERE mes=?`, string(mes)).Scan(&detalle, &en)
+	if err == nil {
+		v.Cerrado, v.CerradoEn = true, &en
+		var c contable.Cascada
+		json.Unmarshal(detalle, &c)
+		v.Cascada = &c
+	} else if !errors.Is(err, sql.ErrNoRows) {
+		return v, err
+	}
+	if v.Resultado, err = s.Resultado(ctx, mes); err != nil {
+		return v, err
+	}
+	if v.Gastos, err = s.GastosPorCategoria(ctx, mes); err != nil {
+		return v, err
+	}
+	if v.Cerrado {
+		return v, nil
+	}
+	e, err := s.entradaCierre(ctx, v.Resultado.Utilidad, man)
+	if err != nil {
+		return v, err
+	}
+	v.DiezmoPct = e.DiezmoPctBP
+	c, cerr := contable.CalcularCascada(e)
+	v.Cascada = &c
+	if cerr != nil {
+		v.Error = cerr.Error()
+	}
+	return v, nil
+}
+
+// Cerrar guarda el cierre y asigna a cada bolsillo su parte. Después de esto el
+// mes no acepta más movimientos.
+func (s *Store) Cerrar(ctx context.Context, mes contable.Mes, man ManualesCierre, por int64) (VistaCierre, error) {
+	v, err := s.VerCierre(ctx, mes, man)
+	if err != nil {
+		return v, err
+	}
+	if v.Cerrado {
+		return v, ErrMesCerrado
+	}
+	if v.Error != "" {
+		return v, errors.New(v.Error)
+	}
+	c := *v.Cascada
+	detalle, _ := json.Marshal(c)
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return v, err
+	}
+	defer tx.Rollback()
+	r, err := tx.ExecContext(ctx, `INSERT INTO cierre_mensual(mes,ventas_total,gastos_total,utilidad,diezmo,reinversion,ahorro_empleada,abono_deuda,detalle_json,nota,cerrado_por)
+		VALUES (?,?,?,?,?,?,?,?,?,?,?)`, string(mes), v.Resultado.Ventas, v.Resultado.Gastos, c.Utilidad,
+		c.Diezmo, c.Reinversion, c.AhorroEmpleada, c.AbonoDeuda, detalle, man.Nota, por)
+	if err != nil {
+		return v, err
+	}
+	cierreID, _ := r.LastInsertId()
+	fecha := mes.Siguiente().Inicio().AddDate(0, 0, -1).Format("2006-01-02") // último día del mes
+	asignar := func(clave string, bolsilloID, monto int64) error {
+		if monto <= 0 {
+			return nil
+		}
+		q := `INSERT INTO movimiento(tipo,bolsillo_id,monto,signo,fecha_pago,mes_contable,descripcion,registrado_por,cierre_id,estado)
+			VALUES ('asignacion_bolsillo',?,?,1,?,?,?,?,?,'validado')`
+		if bolsilloID == 0 {
+			q = `INSERT INTO movimiento(tipo,bolsillo_id,monto,signo,fecha_pago,mes_contable,descripcion,registrado_por,cierre_id,estado)
+				SELECT 'asignacion_bolsillo',id,?,1,?,?,?,?,?,'validado' FROM bolsillo WHERE clave='` + clave + `'`
+			_, err := tx.ExecContext(ctx, q, monto, fecha, string(mes), "Cierre "+string(mes), por, cierreID)
+			return err
+		}
+		_, err := tx.ExecContext(ctx, q, bolsilloID, monto, fecha, string(mes), "Cierre "+string(mes), por, cierreID)
+		return err
+	}
+	for _, a := range []struct {
+		clave string
+		monto int64
+	}{{"diezmo", c.Diezmo}, {"reinversion", c.Reinversion}, {"ahorro_empleada", c.AhorroEmpleada}, {"deuda", c.AbonoDeuda}} {
+		if err := asignar(a.clave, 0, a.monto); err != nil {
+			return v, err
+		}
+	}
+	for _, rp := range c.Repartos {
+		if rp.Socia.Bolsillo == 0 && rp.Monto > 0 {
+			return v, fmt.Errorf("%s no tiene bolsillo de utilidades", rp.Socia.Nombre)
+		}
+		if err := asignar("", rp.Socia.Bolsillo, rp.Monto); err != nil {
+			return v, err
+		}
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE movimiento SET estado='validado' WHERE mes_contable=? AND estado='pendiente'`, string(mes)); err != nil {
+		return v, err
+	}
+	if err := tx.Commit(); err != nil {
+		return v, err
+	}
+	return s.VerCierre(ctx, mes, man)
+}

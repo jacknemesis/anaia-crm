@@ -1,0 +1,159 @@
+// Bolsillos (utilidades por socia) y Ajustes (porcentajes, saldos de arranque,
+// categorías, usuarios). Solo socias.
+import { h, api, pesos, tile, toast, inputPesos, leerPesos, sheet } from "./lib";
+import { icon, estiloBolsillo, estiloCuenta } from "./icons";
+import { state, refrescar, cargarCatalogo, Categoria } from "./state";
+
+export async function vistaBolsillos(root: HTMLElement) {
+  const r = await api("GET", `/api/resumen?mes=${state.cat!.hoy.slice(0, 7)}`);
+  const bols: any[] = r.bolsillos ?? [];
+  const socias = bols.filter((b) => b.socio_id);
+  const fondos = bols.filter((b) => !b.socio_id);
+  const fila = (b: any) => {
+    const [ic, col] = estiloBolsillo[b.clave] ?? ["pocket", "lav"];
+    return h("div", { class: "row" }, tile(ic, col), h("div", { class: "txt" }, h("div", { class: "t" }, b.nombre),
+      h("div", { class: "s" }, `Arrancó con ${pesos(b.saldo_inicial)}`)), h("div", { class: "v" + (b.saldo < 0 ? " neg" : "") }, pesos(b.saldo)));
+  };
+  root.replaceChildren(
+    h("header", { class: "head" }, h("div", {}, h("h1", {}, "Bolsillos"), h("p", {}, "La plata asignada que sigue en las cuentas de Anaia"))),
+    h("h2", { class: "sec" }, "Utilidades de las socias", h("small", {}, "Disponible")),
+    h("div", { class: "group" }, socias.map(fila)),
+    h("p", { class: "foot" }, "Cada cierre suma el reparto del mes; los gastos personales registrados con cargo al bolsillo lo restan."),
+    h("h2", { class: "sec" }, "Fondos"),
+    h("div", { class: "group" }, fondos.map(fila)),
+    h("p", { class: "foot" }, "Para pagar la deuda o usar la reinversión, registra un gasto personal con cargo al bolsillo correspondiente."));
+}
+
+export async function vistaAjustes(root: HTMLElement) {
+  const a = await api("GET", "/api/ajustes");
+  const guardarCfg = async (body: any, msg: string) => {
+    try { await api("PUT", "/api/ajustes/config", body); toast(msg); } catch (e: any) { toast(e.message, true); }
+  };
+
+  // Socias y porcentajes
+  const pcts = a.socios.map((s: any) => {
+    const inp = h("input", { inputmode: "decimal", "aria-label": `Porcentaje de ${s.nombre}`, placeholder: "Sin definir", value: s.pct_bp != null ? String(s.pct_bp / 100).replace(".", ",") : "" });
+    return { s, inp };
+  });
+  const sumaTxt = h("span", { class: "num" });
+  const sumar = () => {
+    const t = pcts.reduce((x: number, p: any) => x + (parseFloat(p.inp.value.replace(",", ".")) || 0), 0);
+    sumaTxt.textContent = `Suman ${t.toLocaleString("es-CO")} %`;
+    sumaTxt.className = "num " + (Math.abs(t - 100) < 0.001 ? "pos" : "neg");
+  };
+  pcts.forEach((p: any) => p.inp.addEventListener("input", sumar));
+  sumar();
+  const guardarPcts = async () => {
+    try {
+      for (const p of pcts) {
+        const v = parseFloat(p.inp.value.replace(",", "."));
+        await api("PUT", `/api/ajustes/socios/${p.s.id}`, { pct_bp: isNaN(v) ? null : Math.round(v * 100), sueldo_mensual: p.s.sueldo_mensual });
+      }
+      toast("Porcentajes guardados");
+    } catch (e: any) { toast(e.message, true); }
+  };
+  const diezmo = h("input", { inputmode: "decimal", id: "cfg-diezmo", value: String(Number(a.config.diezmo_pct_bp) / 100).replace(".", ",") });
+  const corte = h("input", { type: "date", id: "cfg-corte", value: a.config.fecha_corte });
+
+  // Saldos de arranque
+  const iniC = a.cuentas.map((c: any) => ({ c, inp: inputPesos({ "aria-label": `Saldo inicial ${c.nombre}` }, c.saldo_inicial) }));
+  const iniB = a.bolsillos.map((b: any) => ({ b, inp: inputPesos({ "aria-label": `Saldo inicial ${b.nombre}` }, b.saldo_inicial) }));
+  const guardarIni = async () => {
+    const cuentas: any = {}, bolsillos: any = {};
+    iniC.forEach((x: any) => (cuentas[x.c.id] = leerPesos(x.inp.value)));
+    iniB.forEach((x: any) => (bolsillos[x.b.id] = leerPesos(x.inp.value)));
+    try { await api("PUT", "/api/ajustes/saldos-iniciales", { cuentas, bolsillos }); toast("Saldos de arranque guardados"); await cargarCatalogo(); }
+    catch (e: any) { toast(e.message, true); }
+  };
+
+  root.replaceChildren(
+    h("header", { class: "head" }, h("div", {}, h("h1", {}, "Ajustes"), h("p", {}, "Reglas del reparto, arranque y equipo"))),
+    h("div", { class: "split two" },
+      h("div", {},
+        h("h2", { class: "sec", style: "margin-top:0" }, "Reparto entre socias", sumaTxt),
+        h("div", { class: "group" }, pcts.map((p: any) => h("div", { class: "field" }, h("span", { class: "l" }, p.s.nombre), p.inp, "%"))),
+        h("p", { class: "foot" }, "Pendiente confirmar los porcentajes exactos con el Excel actual."),
+        h("button", { class: "pill sm", style: "margin:8px 4px 0", onclick: guardarPcts }, "Guardar porcentajes"),
+
+        h("h2", { class: "sec" }, "Reglas"),
+        h("div", { class: "group" },
+          h("div", { class: "field" }, h("label", { for: "cfg-diezmo" }, "Diezmo"), diezmo, "%"),
+          h("div", { class: "field" }, h("label", { for: "cfg-corte" }, "Fecha de corte"), corte)),
+        h("button", { class: "pill sm", style: "margin:8px 4px 0", onclick: () => {
+          const d = parseFloat(diezmo.value.replace(",", "."));
+          if (isNaN(d) || d < 0 || d > 100) return toast("El diezmo va entre 0 y 100 %.", true);
+          guardarCfg({ diezmo_pct_bp: String(Math.round(d * 100)), fecha_corte: corte.value }, "Reglas guardadas");
+        } }, "Guardar reglas"),
+
+        h("h2", { class: "sec" }, "Saldos de arranque", h("small", {}, "Al día de corte")),
+        h("div", { class: "group" }, iniC.map((x: any) => { const [ic, col] = estiloCuenta[x.c.clave] ?? ["wallet", "sky"]; return h("div", { class: "row" }, tile(ic, col), h("div", { class: "txt t" }, x.c.nombre), x.inp); })),
+        h("div", { class: "group", style: "margin-top:10px" }, iniB.map((x: any) => { const [ic, col] = estiloBolsillo[x.b.clave] ?? ["pocket", "lav"]; return h("div", { class: "row" }, tile(ic, col), h("div", { class: "txt t" }, x.b.nombre), x.inp); })),
+        h("button", { class: "pill sm", style: "margin:8px 4px 0", onclick: guardarIni }, "Guardar saldos de arranque")),
+
+      h("div", {},
+        h("h2", { class: "sec", style: "margin-top:0" }, "Categorías de gasto", h("button", { class: "pill sm", onclick: () => editarCategoria() }, icon("plus"), "Nueva")),
+        h("div", { class: "group" }, a.categorias.map((c: Categoria) => h("button", { class: "row", onclick: () => editarCategoria(c) },
+          tile(c.tipo_mov === "gasto" ? "tag" : c.tipo_mov === "comision_bold" ? "card" : "bank", c.activa ? "peach" : "butter"),
+          h("div", { class: "txt" }, h("div", { class: "t" }, c.nombre),
+            h("div", { class: "s" }, [c.activa ? "" : "Inactiva", c.es_fijo_mensual ? "Fijo mensual" : "", c.regla_mes === "anterior" ? "Va al mes anterior" : "", c.tope_mensual ? `Tope ${pesos(c.tope_mensual)}` : ""].filter(Boolean).join(" · ") || "Variable")),
+          icon("right")))),
+        h("h2", { class: "sec" }, "Equipo", h("button", { class: "pill sm", onclick: () => editarUsuario() }, icon("plus"), "Persona")),
+        h("div", { class: "group" }, a.usuarios.map((u: any) => h("button", { class: "row", onclick: () => editarUsuario(u) },
+          h("span", { class: `avatar sm ${u.rol === "socia" ? "rose" : u.rol === "staff" ? "sky" : "mint"}` }, u.nombre[0]),
+          h("div", { class: "txt" }, h("div", { class: "t" }, u.nombre), h("div", { class: "s" }, ({ socia: "Socia", staff: "Planta", turno: "Turno" } as any)[u.rol] + (u.activo ? "" : " · Inactiva"))),
+          icon("right")))))));
+  root.querySelectorAll(".row > svg:last-child").forEach((s) => s.classList.add("chev"));
+}
+
+function editarCategoria(c?: Categoria) {
+  const nombre = h("input", { id: "cat-n", value: c?.nombre ?? "", placeholder: "Ej. Aseo" });
+  const fijo = h("input", { type: "checkbox", class: "toggle", id: "cat-f", role: "switch", checked: !!c?.es_fijo_mensual });
+  const anterior = h("input", { type: "checkbox", class: "toggle", id: "cat-a", role: "switch", checked: c?.regla_mes === "anterior" });
+  const activa = h("input", { type: "checkbox", class: "toggle", id: "cat-on", role: "switch", checked: c ? c.activa : true });
+  const tope = inputPesos({ id: "cat-t", placeholder: "Sin tope" }, c?.tope_mensual ?? undefined);
+  const tipo = h("select", { id: "cat-tipo" }, [["gasto", "Gasto"], ["comision_bold", "Comisión Bold"], ["cargo_bancario", "Cargo bancario"]].map(([v, t]) => h("option", { value: v, selected: c?.tipo_mov === v }, t)));
+  let close = () => {};
+  const form = h("form", { class: "stack-gap", onsubmit: async (e: Event) => {
+    e.preventDefault();
+    try {
+      await api("POST", "/api/ajustes/categorias", { id: c?.id ?? 0, nombre: nombre.value.trim(), es_fijo_mensual: fijo.checked,
+        regla_mes: anterior.checked ? "anterior" : "mismo", tope_mensual: leerPesos(tope.value) || null, tipo_mov: tipo.value, activa: activa.checked });
+      toast("Categoría guardada"); close(); await cargarCatalogo(); refrescar();
+    } catch (err: any) { toast(err.message, true); }
+  } },
+    h("div", { class: "group" },
+      h("div", { class: "field" }, h("label", { for: "cat-n" }, "Nombre"), nombre),
+      h("div", { class: "field" }, h("label", { for: "cat-tipo" }, "Se registra como"), tipo),
+      h("div", { class: "field" }, h("label", { for: "cat-t" }, "Tope mensual"), tope)),
+    h("div", { class: "group" },
+      h("div", { class: "field" }, h("label", { for: "cat-f" }, "Se paga una vez al mes"), fijo),
+      h("div", { class: "field" }, h("label", { for: "cat-a" }, "Va al mes anterior"), anterior),
+      c ? h("div", { class: "field" }, h("label", { for: "cat-on" }, "Activa"), activa) : ""),
+    h("p", { class: "foot" }, "Fijo mensual: avisa si falta o si aparece dos veces. Mes anterior: el arriendo pagado el 2 de diciembre cuenta en noviembre."),
+    h("button", { class: "pill primary big", type: "submit" }, "Guardar categoría"));
+  close = sheet(c ? c.nombre : "Nueva categoría", form);
+}
+
+function editarUsuario(u?: any) {
+  const nombre = h("input", { id: "u-n", placeholder: "Nombre", value: u?.nombre ?? "", disabled: !!u });
+  const rol = h("select", { id: "u-r", disabled: !!u }, [["turno", "Turno"], ["staff", "Planta"], ["socia", "Socia"]].map(([v, t]) => h("option", { value: v, selected: u?.rol === v }, t)));
+  const pin = h("input", { id: "u-p", inputmode: "numeric", type: "password", autocomplete: "new-password", maxlength: 8, placeholder: u ? "Sin cambio" : "4 a 8 números" });
+  const activo = h("input", { type: "checkbox", class: "toggle", id: "u-a", role: "switch", checked: u ? u.activo : true });
+  let close = () => {};
+  const form = h("form", { class: "stack-gap", onsubmit: async (e: Event) => {
+    e.preventDefault();
+    try {
+      if (u) await api("PUT", `/api/ajustes/usuarios/${u.id}`, { pin: pin.value, activo: activo.checked });
+      else await api("POST", "/api/ajustes/usuarios", { nombre: nombre.value.trim(), rol: rol.value, pin: pin.value });
+      toast(u ? "Cambios guardados" : "Persona agregada"); close(); refrescar();
+    } catch (err: any) { toast(err.message, true); }
+  } },
+    h("div", { class: "group" },
+      h("div", { class: "field" }, h("label", { for: "u-n" }, "Nombre"), nombre),
+      h("div", { class: "field" }, h("label", { for: "u-r" }, "Rol"), rol),
+      h("div", { class: "field" }, h("label", { for: "u-p" }, u ? "Nuevo PIN" : "PIN"), pin),
+      u ? h("div", { class: "field" }, h("label", { for: "u-a" }, "Puede entrar"), activo) : ""),
+    h("p", { class: "foot" }, "Turno: gastos de caja y arqueo. Planta: además ventas y traslados. Socia: todo, incluidas utilidades y cierre."),
+    h("button", { class: "pill primary big", type: "submit" }, u ? "Guardar cambios" : "Agregar persona"));
+  close = sheet(u ? u.nombre : "Nueva persona", form);
+}

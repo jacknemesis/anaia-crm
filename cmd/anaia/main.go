@@ -1,0 +1,68 @@
+// Comando anaia: servidor del sistema de Anaia Spa (API + interfaz web).
+package main
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"net/http"
+	"os"
+	"os/signal"
+	"syscall"
+	"time"
+
+	"github.com/jacknemesis/anaia-crm/internal/httpapi"
+	"github.com/jacknemesis/anaia-crm/internal/store"
+	"github.com/jacknemesis/anaia-crm/web"
+)
+
+func env(k, def string) string {
+	if v := os.Getenv(k); v != "" {
+		return v
+	}
+	return def
+}
+
+func main() {
+	slog.SetDefault(slog.New(slog.NewTextHandler(os.Stdout, nil)))
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	dsn := os.Getenv("ANAIA_DB_DSN") // ej. anaia:clave@tcp(127.0.0.1:3306)/anaia
+	if dsn == "" {
+		slog.Error("falta ANAIA_DB_DSN")
+		os.Exit(1)
+	}
+	st, err := store.Open(ctx, dsn)
+	if err != nil {
+		slog.Error("db", "err", err)
+		os.Exit(1)
+	}
+	if err := st.Migrate(ctx); err != nil {
+		slog.Error("migraciones", "err", err)
+		os.Exit(1)
+	}
+	// ANAIA_PIN_INICIAL solo se usa la primera vez, cuando no hay usuarios.
+	if err := st.Seed(ctx, os.Getenv("ANAIA_PIN_INICIAL")); err != nil {
+		slog.Error("seed", "err", err)
+		os.Exit(1)
+	}
+	uploads := env("ANAIA_UPLOADS", "./data/comprobantes")
+	if err := os.MkdirAll(uploads, 0o750); err != nil {
+		slog.Error("uploads", "err", err)
+		os.Exit(1)
+	}
+	api := httpapi.New(st, web.Dist(), uploads, env("ANAIA_COOKIE_SECURE", "false") == "true")
+	srv := &http.Server{Addr: env("ANAIA_ADDR", ":8080"), Handler: api.Handler(), ReadHeaderTimeout: 10 * time.Second}
+	go func() {
+		<-ctx.Done()
+		sh, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		srv.Shutdown(sh)
+	}()
+	slog.Info("Anaia escuchando", "addr", srv.Addr)
+	if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+		slog.Error("http", "err", err)
+		os.Exit(1)
+	}
+}

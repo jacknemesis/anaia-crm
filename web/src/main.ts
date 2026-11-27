@@ -1,0 +1,167 @@
+// Arranque: inicio de sesión con PIN, estructura (barra lateral / pestañas) y rutas.
+import { h, api, sheet, tile, toast } from "./lib";
+import { icon } from "./icons";
+import { state, cargarCatalogo, Usuario } from "./state";
+import { abrirRegistro } from "./registrar";
+import { vistaInicio } from "./inicio";
+import { vistaMovimientos } from "./movimientos";
+import { vistaCaja } from "./caja";
+import { vistaCierre } from "./cierre";
+import { vistaBolsillos, vistaAjustes } from "./ajustes";
+
+type Ruta = { id: string; nombre: string; ico: string; color: string; vista: (el: HTMLElement) => Promise<void>; roles: string[] };
+const rutas: Ruta[] = [
+  { id: "inicio", nombre: "Inicio", ico: "home", color: "peach", vista: vistaInicio, roles: ["socia", "staff", "turno"] },
+  { id: "movimientos", nombre: "Movimientos", ico: "list", color: "sky", vista: vistaMovimientos, roles: ["socia", "staff"] },
+  { id: "caja", nombre: "Caja", ico: "cash", color: "mint", vista: vistaCaja, roles: ["socia", "staff", "turno"] },
+  { id: "bolsillos", nombre: "Bolsillos", ico: "pocket", color: "lav", vista: vistaBolsillos, roles: ["socia"] },
+  { id: "cierre", nombre: "Cierre del mes", ico: "lock", color: "butter", vista: vistaCierre, roles: ["socia"] },
+  { id: "ajustes", nombre: "Ajustes", ico: "gear", color: "rose", vista: vistaAjustes, roles: ["socia"] },
+];
+
+const root = document.getElementById("root")!;
+let main: HTMLElement;
+
+const visibles = () => rutas.filter((r) => r.roles.includes(state.user!.rol));
+const rutaActual = () => {
+  const id = location.hash.replace("#/", "") || "inicio";
+  return visibles().find((r) => r.id === id) ?? visibles()[0];
+};
+
+async function salir() {
+  await api("POST", "/api/logout").catch(() => {});
+  state.user = null;
+  state.cat = null;
+  login();
+}
+
+// ---------- inicio de sesión ----------
+
+async function login() {
+  let personas: { id: number; nombre: string }[] = [];
+  try { personas = await api("GET", "/api/usuarios/login"); } catch (e: any) { toast(e.message, true); }
+  const colores = ["rose", "lav", "sky", "mint", "butter", "peach"];
+  const card = h("div", { class: "card" });
+  const elegir = () => card.replaceChildren(
+    h("img", { class: "mark", src: "/icon.svg", alt: "" }),
+    h("h1", {}, "Anaia Spa"),
+    h("p", {}, personas.length ? "¿Quién registra hoy?" : "Todavía no hay usuarios. Define ANAIA_PIN_INICIAL al arrancar el servidor."),
+    h("div", { class: "people" }, personas.map((p, i) => h("button", { class: "person", onclick: () => pin(p) },
+      h("span", { class: `avatar ${colores[i % colores.length]}` }, p.nombre[0]), p.nombre))));
+
+  const pin = (p: { id: number; nombre: string }) => {
+    let valor = "";
+    const dots = h("div", { class: "dots", "aria-label": "PIN" }, [0, 1, 2, 3].map(() => h("i")));
+    const pintar = () => dots.querySelectorAll("i").forEach((d, i) => d.classList.toggle("on", i < valor.length));
+    const enviar = async () => {
+      try {
+        state.user = await api<Usuario>("POST", "/api/login", { usuario_id: p.id, pin: valor });
+        document.removeEventListener("keydown", teclado);
+        arrancar();
+      } catch (e: any) {
+        valor = "";
+        pintar();
+        dots.classList.remove("shake");
+        void dots.offsetWidth;
+        dots.classList.add("shake");
+        toast(e.status === 401 ? "PIN incorrecto" : e.message, true);
+      }
+    };
+    const tecla = (d: string) => {
+      if (valor.length >= 8) return;
+      valor += d;
+      // Los PIN son de 4 a 8 dígitos; con 4 se intenta y si falla se sigue escribiendo.
+      if (valor.length > 4) dots.appendChild(h("i"));
+      pintar();
+      if (valor.length === 4) setTimeout(enviar, 120);
+    };
+    const borrar = () => { valor = valor.slice(0, -1); pintar(); };
+    const teclado = (e: KeyboardEvent) => {
+      if (/^\d$/.test(e.key)) tecla(e.key);
+      else if (e.key === "Backspace") borrar();
+      else if (e.key === "Enter" && valor.length >= 4) enviar();
+      else if (e.key === "Escape") { document.removeEventListener("keydown", teclado); elegir(); }
+    };
+    document.addEventListener("keydown", teclado);
+    const b = (d: string) => h("button", { type: "button", onclick: () => tecla(d), "aria-label": d }, d);
+    card.replaceChildren(
+      h("span", { class: `avatar ${colores[personas.indexOf(p) % colores.length]}`, style: "margin:0 auto 12px;width:64px;height:64px;font-size:26px" }, p.nombre[0]),
+      h("h1", {}, p.nombre),
+      h("p", { style: "margin-bottom:0" }, "Escribe tu PIN"),
+      dots,
+      h("div", { class: "pad" }, ["1", "2", "3", "4", "5", "6", "7", "8", "9"].map(b),
+        h("button", { type: "button", class: "ghost", onclick: () => { document.removeEventListener("keydown", teclado); elegir(); } }, "Volver"),
+        b("0"),
+        h("button", { type: "button", class: "ghost", onclick: borrar, "aria-label": "Borrar" }, "Borrar")));
+  };
+  elegir();
+  root.replaceChildren(h("main", { class: "login" }, card));
+}
+
+// ---------- estructura ----------
+
+function shell() {
+  const u = state.user!;
+  const actual = rutaActual();
+  main = h("main", { class: "main", id: "contenido" });
+  const side = h("aside", { class: "side" },
+    h("div", { class: "brand" }, h("img", { src: "/icon.svg", alt: "", width: 30, height: 30 }), h("div", {}, "Anaia", h("small", {}, "Cuentas del spa"))),
+    h("button", { class: "pill primary", style: "margin:0 4px 14px", onclick: () => abrirRegistro() }, icon("plus"), "Registrar"),
+    visibles().map((r) => h("button", { class: "nav", "aria-current": r === actual ? "page" : null, onclick: () => (location.hash = `#/${r.id}`) }, tile(r.ico, r.color), r.nombre)),
+    h("div", { class: "spacer" }),
+    h("div", { class: "who" }, h("span", { class: "avatar sm rose" }, u.nombre[0]), u.nombre,
+      h("button", { class: "pill sm", style: "margin-left:auto", onclick: salir }, "Salir")));
+
+  const tab = (r: Ruta) => h("button", { "aria-current": r === actual ? "page" : null, onclick: () => (location.hash = `#/${r.id}`) }, icon(r.ico), r.nombre.split(" ")[0]);
+  const vis = visibles();
+  const principales = vis.filter((r) => ["inicio", "movimientos", "caja"].includes(r.id));
+  const resto = vis.filter((r) => !principales.includes(r));
+  const mas = h("button", { "aria-current": resto.includes(actual) ? "page" : null, onclick: () => {
+    const close = sheet("Más", h("div", { class: "group" },
+      resto.map((r) => h("button", { class: "row", onclick: () => { close(); location.hash = `#/${r.id}`; } }, tile(r.ico, r.color), h("div", { class: "txt t" }, r.nombre))),
+      h("button", { class: "row", onclick: () => { close(); salir(); } }, tile("logout", "peach"), h("div", { class: "txt t" }, `Salir (${u.nombre})`))));
+  } }, icon("more"), "Más");
+  const add = h("button", { class: "add", "aria-label": "Registrar", onclick: () => abrirRegistro() }, icon("plus"));
+  const items = principales.map(tab);
+  items.splice(Math.min(2, items.length), 0, add);
+  const tabbar = h("nav", { class: "tabbar", "aria-label": "Secciones" }, items, mas);
+
+  root.replaceChildren(h("div", { class: "app" }, side, main), tabbar);
+  pintarVista();
+}
+
+let generacion = 0;
+async function pintarVista() {
+  const r = rutaActual();
+  const g = ++generacion;
+  document.title = `${r.nombre} · Anaia`;
+  const destino = h("div", {});
+  try {
+    await r.vista(destino);
+    if (g === generacion) main.replaceChildren(destino);
+  } catch (e: any) {
+    if (g === generacion) main.replaceChildren(h("div", { class: "empty" }, tile("alert", "rose", true), h("b", {}, "No se pudo cargar"), e.message));
+  }
+}
+
+async function arrancar() {
+  try {
+    await cargarCatalogo();
+  } catch (e: any) {
+    return login();
+  }
+  shell();
+}
+
+window.addEventListener("hashchange", () => state.user && shell());
+window.addEventListener("anaia:refresh", () => state.user && pintarVista());
+window.addEventListener("anaia:logout", () => { if (state.user) { state.user = null; toast("Tu sesión terminó. Vuelve a entrar.", true); login(); } });
+
+(async () => {
+  try {
+    state.user = await api<Usuario>("GET", "/api/me");
+    arrancar();
+  } catch {
+    login();
+  }
+})();
