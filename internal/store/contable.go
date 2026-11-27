@@ -892,8 +892,14 @@ func (s *Store) RegistrarVale(ctx context.Context, m NuevoMovimiento, c Categori
 		return nil, fmt.Errorf("%s no tiene tope configurado: ponlo en Ajustes", c.Nombre)
 	}
 	actual := contable.MesDe(m.FechaPago)
+	opciones := []contable.Mes{actual.Anterior(), actual}
+	// Si quien registra fija el mes (p. ej. al cargar un mes ya consolidado),
+	// el vale solo puede ir a ese mes; lo que pase del tope sigue la regla.
+	if m.MesContable != "" {
+		opciones = []contable.Mes{m.MesContable}
+	}
 	var candidatos []contable.Mes
-	for _, mes := range []contable.Mes{actual.Anterior(), actual} {
+	for _, mes := range opciones {
 		cerrado, err := s.MesCerrado(ctx, mes)
 		if err != nil {
 			return nil, err
