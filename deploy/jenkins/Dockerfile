@@ -9,8 +9,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates
  && rm -rf /var/lib/apt/lists/*
 COPY plugins.txt /usr/share/jenkins/ref/plugins.txt
 RUN jenkins-plugin-cli -f /usr/share/jenkins/ref/plugins.txt
-COPY casc.yaml /var/jenkins_home/casc.yaml
-ENV CASC_JENKINS_CONFIG=/var/jenkins_home/casc.yaml \
+# Fuera de /var/jenkins_home (es un volumen): así cada rebuild aplica la configuración nueva.
+COPY --chmod=0644 casc.yaml /usr/share/jenkins/casc.yaml
+ENV CASC_JENKINS_CONFIG=/usr/share/jenkins/casc.yaml \
     JAVA_OPTS="-Djenkins.install.runSetupWizard=false -Xmx768m" \
     JENKINS_OPTS="--httpListenAddress=127.0.0.1 --httpPort=8090"
 USER jenkins

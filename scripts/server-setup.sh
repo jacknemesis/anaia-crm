@@ -23,19 +23,20 @@ fi
 
 install -d -m 0750 /opt/anaia
 gen() { openssl rand -base64 30 | tr -dc 'A-Za-z0-9' | head -c 28; }
+# umask 077 solo en un subshell: si se queda activo, el checkout de abajo
+# sale ilegible para el usuario jenkins de la imagen.
 if [ ! -f /opt/anaia/.env ]; then
-  umask 077
-  cat > /opt/anaia/.env <<EOF
+  (umask 077; cat > /opt/anaia/.env <<EOF
 MYSQL_ROOT_PASSWORD=$(gen)
 MYSQL_PASSWORD=$(gen)
 ANAIA_PIN_INICIAL=$(shuf -i 100000-999999 -n 1)
 ANAIA_COOKIE_SECURE=true
 ANAIA_PORT=80
 EOF
+  )
 fi
 if [ ! -f /opt/anaia/jenkins.env ]; then
-  umask 077
-  echo "JENKINS_ADMIN_PASSWORD=$(gen)" > /opt/anaia/jenkins.env
+  (umask 077; echo "JENKINS_ADMIN_PASSWORD=$(gen)" > /opt/anaia/jenkins.env)
 fi
 
 # Jenkins usa el Docker del host; necesita el GID del socket para poder usarlo.
@@ -44,6 +45,7 @@ chgrp "$DOCKER_GID" /opt/anaia /opt/anaia/.env && chmod 0640 /opt/anaia/.env
 
 SRC=/opt/anaia/src
 if [ -d "$SRC/.git" ]; then git -C "$SRC" pull -q; else git clone -q https://github.com/jacknemesis/anaia-crm.git "$SRC"; fi
+chmod -R u=rwX,go=rX "$SRC"   # repara checkouts hechos con la umask vieja
 
 docker build -q -t anaia-jenkins "$SRC/deploy/jenkins" >/dev/null
 docker rm -f jenkins >/dev/null 2>&1 || true
