@@ -39,25 +39,45 @@ async function salir() {
 
 async function login() {
   let personas: { id: number; nombre: string }[] = [];
-  try { personas = await api("GET", "/api/usuarios/login"); } catch (e: any) { toast(e.message, true); }
+  let requierePIN = true;
+  try {
+    const r = await api<{ requiere_pin: boolean; usuarios: { id: number; nombre: string }[] }>("GET", "/api/usuarios/login");
+    personas = r.usuarios;
+    requierePIN = r.requiere_pin;
+  } catch (e: any) { toast(e.message, true); }
   const colores = ["rose", "lav", "sky", "mint", "butter", "peach"];
   const card = h("div", { class: "card" });
+
+  const entrar = async (p: { id: number }, pin = "") => {
+    state.user = await api<Usuario>("POST", "/api/login", { usuario_id: p.id, pin });
+    arrancar();
+  };
+
   const elegir = () => card.replaceChildren(
     h("img", { class: "mark", src: "/icon.svg", alt: "" }),
     h("h1", {}, "Anaia Spa"),
     h("p", {}, personas.length ? "¿Quién registra hoy?" : "Todavía no hay usuarios. Define ANAIA_PIN_INICIAL al arrancar el servidor."),
-    h("div", { class: "people" }, personas.map((p, i) => h("button", { class: "person", onclick: () => pin(p) },
-      h("span", { class: `avatar ${colores[i % colores.length]}` }, p.nombre[0]), p.nombre))));
+    h("div", { class: "people" }, personas.map((p, i) => h("button", { class: "person", onclick: async () => {
+      if (requierePIN) return pin(p);
+      try { await entrar(p); } catch (e: any) { toast(e.message, true); }
+    } }, h("span", { class: `avatar ${colores[i % colores.length]}` }, p.nombre[0]), p.nombre))));
 
+  // Teclado de PIN: de 4 a 8 dígitos. No envía solo; se entra con el botón o Enter.
   const pin = (p: { id: number; nombre: string }) => {
     let valor = "";
-    const dots = h("div", { class: "dots", "aria-label": "PIN" }, [0, 1, 2, 3].map(() => h("i")));
-    const pintar = () => dots.querySelectorAll("i").forEach((d, i) => d.classList.toggle("on", i < valor.length));
+    const dots = h("div", { class: "dots", "aria-label": "PIN", "aria-live": "polite" });
+    const ok = h("button", { type: "button", class: "pill primary", style: "margin:0 auto 18px;display:flex;min-width:160px", disabled: true, onclick: () => enviar() }, "Entrar");
+    const pintar = () => {
+      dots.replaceChildren(...Array.from({ length: Math.max(4, valor.length) }, (_, i) => h("i", { class: i < valor.length ? "on" : "" })));
+      ok.disabled = valor.length < 4;
+    };
+    const salir = () => { document.removeEventListener("keydown", teclado); elegir(); };
     const enviar = async () => {
+      if (valor.length < 4) return;
+      ok.disabled = true;
       try {
-        state.user = await api<Usuario>("POST", "/api/login", { usuario_id: p.id, pin: valor });
+        await entrar(p, valor);
         document.removeEventListener("keydown", teclado);
-        arrancar();
       } catch (e: any) {
         valor = "";
         pintar();
@@ -67,20 +87,13 @@ async function login() {
         toast(e.status === 401 ? "PIN incorrecto" : e.message, true);
       }
     };
-    const tecla = (d: string) => {
-      if (valor.length >= 8) return;
-      valor += d;
-      // Los PIN son de 4 a 8 dígitos; con 4 se intenta y si falla se sigue escribiendo.
-      if (valor.length > 4) dots.appendChild(h("i"));
-      pintar();
-      if (valor.length === 4) setTimeout(enviar, 120);
-    };
+    const tecla = (d: string) => { if (valor.length < 8) { valor += d; pintar(); } };
     const borrar = () => { valor = valor.slice(0, -1); pintar(); };
     const teclado = (e: KeyboardEvent) => {
       if (/^\d$/.test(e.key)) tecla(e.key);
       else if (e.key === "Backspace") borrar();
-      else if (e.key === "Enter" && valor.length >= 4) enviar();
-      else if (e.key === "Escape") { document.removeEventListener("keydown", teclado); elegir(); }
+      else if (e.key === "Enter") enviar();
+      else if (e.key === "Escape") salir();
     };
     document.addEventListener("keydown", teclado);
     const b = (d: string) => h("button", { type: "button", onclick: () => tecla(d), "aria-label": d }, d);
@@ -89,10 +102,12 @@ async function login() {
       h("h1", {}, p.nombre),
       h("p", { style: "margin-bottom:0" }, "Escribe tu PIN"),
       dots,
+      ok,
       h("div", { class: "pad" }, ["1", "2", "3", "4", "5", "6", "7", "8", "9"].map(b),
-        h("button", { type: "button", class: "ghost", onclick: () => { document.removeEventListener("keydown", teclado); elegir(); } }, "Volver"),
+        h("button", { type: "button", class: "ghost", onclick: salir }, "Volver"),
         b("0"),
         h("button", { type: "button", class: "ghost", onclick: borrar, "aria-label": "Borrar" }, "Borrar")));
+    pintar();
   };
   elegir();
   root.replaceChildren(h("main", { class: "login" }, card));

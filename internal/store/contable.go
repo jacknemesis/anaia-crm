@@ -53,12 +53,14 @@ func (s *Store) Usuarios(ctx context.Context, soloActivos bool) ([]Usuario, erro
 	return out, rows.Err()
 }
 
-func (s *Store) Login(ctx context.Context, usuarioID int64, pin string) (string, Usuario, error) {
+// Login abre una sesión. Con conPIN=false basta elegir el usuario (modo
+// temporal pedido por la dueña; se vuelve a exigir con ANAIA_REQUIERE_PIN=true).
+func (s *Store) Login(ctx context.Context, usuarioID int64, pin string, conPIN bool) (string, Usuario, error) {
 	var u Usuario
 	var hash string
 	err := s.DB.QueryRowContext(ctx, `SELECT id,nombre,rol,activo,pin_hash FROM usuario WHERE id=? AND activo`, usuarioID).
 		Scan(&u.ID, &u.Nombre, &u.Rol, &u.Activo, &hash)
-	if err != nil || bcrypt.CompareHashAndPassword([]byte(hash), []byte(pin)) != nil {
+	if err != nil || (conPIN && bcrypt.CompareHashAndPassword([]byte(hash), []byte(pin)) != nil) {
 		return "", u, ErrNoAutorizado
 	}
 	b := make([]byte, 32)

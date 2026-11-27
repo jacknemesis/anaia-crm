@@ -35,7 +35,7 @@ cp .env.example .env   # define contraseñas y el PIN inicial
 make docker
 ```
 
-Variables: `ANAIA_DB_DSN`, `ANAIA_ADDR` (`:8080`), `ANAIA_UPLOADS` (comprobantes), `ANAIA_PIN_INICIAL`, `ANAIA_COOKIE_SECURE`.
+Variables: `ANAIA_DB_DSN`, `ANAIA_ADDR` (`:8080`), `ANAIA_UPLOADS` (comprobantes), `ANAIA_PIN_INICIAL`, `ANAIA_COOKIE_SECURE`, `ANAIA_REQUIERE_PIN` (por ahora `false`: se entra eligiendo el nombre).
 
 ### Despliegue continuo (VM `anaia-crm` en LookerHost)
 

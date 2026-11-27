@@ -27,15 +27,16 @@ type Server struct {
 	web         fs.FS
 	uploads     string
 	cookieSecure bool
+	requierePIN  bool
 	loc         *time.Location
 }
 
-func New(st *store.Store, web fs.FS, uploads string, cookieSecure bool) *Server {
+func New(st *store.Store, web fs.FS, uploads string, cookieSecure, requierePIN bool) *Server {
 	loc, err := time.LoadLocation("America/Bogota")
 	if err != nil {
 		loc = time.FixedZone("COT", -5*3600)
 	}
-	return &Server{st: st, web: web, uploads: uploads, cookieSecure: cookieSecure, loc: loc}
+	return &Server{st: st, web: web, uploads: uploads, cookieSecure: cookieSecure, requierePIN: requierePIN, loc: loc}
 }
 
 type ctxKey struct{}
@@ -198,7 +199,7 @@ func (s *Server) usuariosLogin(w http.ResponseWriter, r *http.Request) {
 	for _, u := range us {
 		out = append(out, pub{u.ID, u.Nombre})
 	}
-	writeJSON(w, 200, out)
+	writeJSON(w, 200, map[string]any{"requiere_pin": s.requierePIN, "usuarios": out})
 }
 
 func (s *Server) login(w http.ResponseWriter, r *http.Request) {
@@ -210,8 +211,10 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		failErr(w, err)
 		return
 	}
-	time.Sleep(300 * time.Millisecond) // frena intentos de adivinar el PIN
-	tok, u, err := s.st.Login(r.Context(), in.UsuarioID, in.PIN)
+	if s.requierePIN {
+		time.Sleep(300 * time.Millisecond) // frena intentos de adivinar el PIN
+	}
+	tok, u, err := s.st.Login(r.Context(), in.UsuarioID, in.PIN, s.requierePIN)
 	if err != nil {
 		failErr(w, err)
 		return

@@ -52,7 +52,8 @@ func main() {
 		slog.Error("uploads", "err", err)
 		os.Exit(1)
 	}
-	api := httpapi.New(st, web.Dist(), uploads, env("ANAIA_COOKIE_SECURE", "false") == "true")
+	api := httpapi.New(st, web.Dist(), uploads, env("ANAIA_COOKIE_SECURE", "false") == "true",
+		env("ANAIA_REQUIERE_PIN", "false") == "true") // por ahora se entra sin PIN
 	srv := &http.Server{Addr: env("ANAIA_ADDR", ":8080"), Handler: api.Handler(), ReadHeaderTimeout: 10 * time.Second}
 	go func() {
 		<-ctx.Done()
