@@ -48,6 +48,7 @@ export async function vistaCierre(root: HTMLElement) {
         v.gastos.length ? v.gastos.map((g: any) => h("div", { class: "row plain" }, h("div", { class: "txt" }, h("div", { class: "t" }, g.categoria), h("div", { class: "s" }, `${g.veces} ${g.veces === 1 ? "registro" : "registros"}`)), h("div", { class: "v" }, pesos(g.total))))
           : h("div", { class: "row plain" }, h("div", { class: "txt s" }, "No hay gastos registrados en este mes.")),
         h("div", { class: "result" }, "Gastos del mes", h("span", { class: "n num" }, pesos(res.gastos)))),
+      res.otros_ingresos ? h("div", { class: "group", style: "margin-top:14px" }, h("div", { class: "row plain" }, h("div", { class: "txt" }, h("div", { class: "t" }, "Otros ingresos"), h("div", { class: "s" }, "Pasados desde un bolsillo, por ejemplo un sobrante de arqueo")), h("div", { class: "v pos" }, "+" + pesos(res.otros_ingresos)))) : "",
       h("div", { class: "group", style: "margin-top:14px" }, h("div", { class: "result" }, "Utilidad", h("span", { class: "n num " + (res.utilidad < 0 ? "neg" : "pos") }, pesos(res.utilidad)))));
   } else if (paso === 2) {
     cuerpo = h("div", {}, cascada(v, true, () => vistaCierre(root)),

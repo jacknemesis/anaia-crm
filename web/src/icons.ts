@@ -52,6 +52,7 @@ export const estiloTipo: Record<string, [string, string, string]> = {
   retiro_utilidad: ["heart", "rose", "Retiro de utilidades"],
   asignacion_bolsillo: ["pocket", "lav", "Asignación a bolsillo"],
   ajuste: ["scale", "butter", "Ajuste"],
+  liberacion: ["pocket", "mint", "Pasado a utilidades"],
 };
 
 export const estiloCuenta: Record<string, [string, string]> = {
@@ -70,4 +71,5 @@ export const estiloBolsillo: Record<string, [string, string]> = {
   deuda: ["receipt", "peach"],
   util_jessica: ["heart", "rose"],
   util_julieth: ["heart", "lav"],
+  sobrante: ["scale", "butter"],
 };

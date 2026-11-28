@@ -119,3 +119,17 @@ func TestArqueoEInvariante(t *testing.T) {
 		t.Errorf("invariante: %+v", inv)
 	}
 }
+
+func TestLiberacionSumaAUtilidad(t *testing.T) {
+	r := EstadoResultados([]Linea{
+		{Tipo: Venta, Monto: 1000, CuentaID: 1},
+		{Tipo: Gasto, Monto: 400, CuentaID: 1},
+		{Tipo: Liberacion, Monto: 150, Signo: -1, BolsilloID: 7},
+	})
+	if r.Ventas != 1000 || r.OtrosIngresos != 150 || r.Utilidad != 750 {
+		t.Fatalf("resultado inesperado: %+v", r)
+	}
+	if Liberacion.RequiereCuenta() {
+		t.Error("pasar un bolsillo a utilidades no usa cuenta")
+	}
+}

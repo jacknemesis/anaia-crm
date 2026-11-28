@@ -279,7 +279,7 @@ func (s *Server) catalogo(w http.ResponseWriter, r *http.Request) {
 			failErr(w, err)
 			return
 		}
-		out["bolsillos"] = b
+		out["bolsillos"] = store.VisiblesPara(b, u.ID)
 	}
 	writeJSON(w, 200, out)
 }
@@ -302,6 +302,7 @@ func (s *Server) resumen(w http.ResponseWriter, r *http.Request) {
 		failErr(w, err)
 		return
 	}
+	bols = store.VisiblesPara(bols, u.ID)
 	var sc, sb []int64
 	for _, c := range cuentas {
 		sc = append(sc, c.Saldo)
@@ -568,6 +569,7 @@ func (s *Server) cerrar(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) ajustes(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
+	u := usuario(r)
 	cfg, err1 := s.st.Config(ctx)
 	socios, err2 := s.st.Socios(ctx)
 	us, err3 := s.st.Usuarios(ctx, false)
@@ -578,7 +580,7 @@ func (s *Server) ajustes(w http.ResponseWriter, r *http.Request) {
 		failErr(w, err)
 		return
 	}
-	writeJSON(w, 200, map[string]any{"config": cfg, "socios": socios, "usuarios": us, "categorias": cats, "cuentas": cs, "bolsillos": bs})
+	writeJSON(w, 200, map[string]any{"config": cfg, "socios": socios, "usuarios": us, "categorias": cats, "cuentas": cs, "bolsillos": store.VisiblesPara(bs, u.ID)})
 }
 
 func (s *Server) guardarConfig(w http.ResponseWriter, r *http.Request) {

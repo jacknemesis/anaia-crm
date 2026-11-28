@@ -168,13 +168,26 @@ type Bolsillo struct {
 	SocioID      *int64 `json:"socio_id"`
 	SaldoInicial int64  `json:"saldo_inicial"`
 	Saldo        int64  `json:"saldo"`
+	SoloUsuario  *int64 `json:"-"` // si no es nil, solo esa usuaria lo ve
+}
+
+// VisiblesPara quita los bolsillos reservados a otra usuaria. Para quien no
+// los ve, ese dinero queda dentro de la operación.
+func VisiblesPara(bols []Bolsillo, usuarioID int64) []Bolsillo {
+	out := make([]Bolsillo, 0, len(bols))
+	for _, b := range bols {
+		if b.SoloUsuario == nil || *b.SoloUsuario == usuarioID {
+			out = append(out, b)
+		}
+	}
+	return out
 }
 
 func (s *Store) Bolsillos(ctx context.Context) ([]Bolsillo, error) {
 	rows, err := s.DB.QueryContext(ctx, `
-		SELECT b.id,b.clave,b.nombre,b.socio_id,b.saldo_inicial,
+		SELECT b.id,b.clave,b.nombre,b.socio_id,b.solo_usuario_id,b.saldo_inicial,
 		  b.saldo_inicial + COALESCE((SELECT SUM(m.signo*m.monto) FROM movimiento m
-		    WHERE m.bolsillo_id=b.id AND m.tipo IN ('retiro_utilidad','asignacion_bolsillo','ajuste')),0)
+		    WHERE m.bolsillo_id=b.id AND m.tipo IN ('retiro_utilidad','asignacion_bolsillo','ajuste','liberacion')),0)
 		FROM bolsillo b ORDER BY b.orden`)
 	if err != nil {
 		return nil, err
@@ -183,12 +196,15 @@ func (s *Store) Bolsillos(ctx context.Context) ([]Bolsillo, error) {
 	var out []Bolsillo
 	for rows.Next() {
 		var b Bolsillo
-		var socio sql.NullInt64
-		if err := rows.Scan(&b.ID, &b.Clave, &b.Nombre, &socio, &b.SaldoInicial, &b.Saldo); err != nil {
+		var socio, solo sql.NullInt64
+		if err := rows.Scan(&b.ID, &b.Clave, &b.Nombre, &socio, &solo, &b.SaldoInicial, &b.Saldo); err != nil {
 			return nil, err
 		}
 		if socio.Valid {
 			b.SocioID = &socio.Int64
+		}
+		if solo.Valid {
+			b.SoloUsuario = &solo.Int64
 		}
 		out = append(out, b)
 	}
@@ -385,6 +401,21 @@ func (s *Store) Registrar(ctx context.Context, m NuevoMovimiento) (int64, error)
 	}
 	if m.Tipo == contable.RetiroUtilidad && m.BolsilloID == 0 {
 		return 0, errors.New("un retiro de utilidades necesita el bolsillo de la socia")
+	}
+	if m.Tipo == contable.Liberacion {
+		if m.BolsilloID == 0 || m.CuentaID != 0 {
+			return 0, errors.New("pasar a utilidades sale de un bolsillo y no de una cuenta")
+		}
+		var saldo int64
+		if err := s.DB.QueryRowContext(ctx, `SELECT b.saldo_inicial + COALESCE((SELECT SUM(m.signo*m.monto) FROM movimiento m
+			WHERE m.bolsillo_id=b.id AND m.tipo IN ('retiro_utilidad','asignacion_bolsillo','ajuste','liberacion')),0)
+			FROM bolsillo b WHERE b.id=?`, m.BolsilloID).Scan(&saldo); err != nil {
+			return 0, ErrNoExiste
+		}
+		if m.Monto > saldo {
+			return 0, fmt.Errorf("el bolsillo solo tiene %d", saldo)
+		}
+		m.Signo = -1
 	}
 	signo := m.Tipo.SignoCuenta()
 	if signo == 0 {

@@ -27,12 +27,16 @@ const (
 	RetiroUtilidad    Tipo = "retiro_utilidad"
 	AsignacionBolsillo Tipo = "asignacion_bolsillo"
 	Ajuste            Tipo = "ajuste"
+	// Liberacion pasa el saldo de un bolsillo (p. ej. un sobrante de arqueo
+	// sin identificar) a las utilidades del mes como otro ingreso. No mueve
+	// plata entre cuentas: solo deja de estar apartada.
+	Liberacion Tipo = "liberacion"
 )
 
 var tiposValidos = map[Tipo]bool{
 	Venta: true, Abono: true, Gasto: true, ComisionBold: true, CargoBancario: true,
 	Reintegro: true, Traslado: true, Devolucion: true, Anulacion: true,
-	RetiroUtilidad: true, AsignacionBolsillo: true, Ajuste: true,
+	RetiroUtilidad: true, AsignacionBolsillo: true, Ajuste: true, Liberacion: true,
 }
 
 func (t Tipo) Valido() bool { return tiposValidos[t] }
@@ -50,7 +54,7 @@ func (t Tipo) SignoCuenta() int {
 }
 
 // RequiereCuenta: todos los tipos mueven plata real salvo la asignación a bolsillos.
-func (t Tipo) RequiereCuenta() bool { return t != AsignacionBolsillo && t != Ajuste }
+func (t Tipo) RequiereCuenta() bool { return t != AsignacionBolsillo && t != Ajuste && t != Liberacion }
 
 // ReglaMes indica a qué mes contable va un gasto.
 type ReglaMes string
@@ -107,6 +111,7 @@ type Linea struct {
 type Resultado struct {
 	Ventas          int64           `json:"ventas"`
 	VentasPorCuenta map[int64]int64 `json:"ventas_por_cuenta"`
+	OtrosIngresos   int64           `json:"otros_ingresos"` // sobrantes pasados de un bolsillo a utilidades
 	Gastos          int64           `json:"gastos"`
 	Utilidad        int64           `json:"utilidad"`
 }
@@ -127,9 +132,11 @@ func EstadoResultados(lineas []Linea) Resultado {
 			r.Gastos += l.Monto
 		case Reintegro:
 			r.Gastos -= l.Monto
+		case Liberacion:
+			r.OtrosIngresos += l.Monto
 		}
 	}
-	r.Utilidad = r.Ventas - r.Gastos
+	r.Utilidad = r.Ventas + r.OtrosIngresos - r.Gastos
 	return r
 }
 
