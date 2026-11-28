@@ -12,16 +12,16 @@ export async function vistaBolsillos(root: HTMLElement) {
   const fila = (b: any) => {
     const [ic, col] = estiloBolsillo[b.clave] ?? ["pocket", "lav"];
     return h("div", { class: "row" }, tile(ic, col), h("div", { class: "txt" }, h("div", { class: "t" }, b.nombre),
-      h("div", { class: "s" }, b.saldo < 0 ? "Anticipo: se cubre con el próximo reparto" : `Arrancó con ${pesos(b.saldo_inicial)}`)), h("div", { class: "v" + (b.saldo < 0 ? " neg" : "") }, pesos(b.saldo)));
+      h("div", { class: "s" }, b.saldo < 0 ? "Anticipo: se cubre con el próximo reparto" : b.clave === "por_pagar" ? "Arriendo y sueldos causados en el cierre, sin pagar todavía" : b.clave === "sobrante" ? "Solo lo ves tú" : "Disponible")), h("div", { class: "v" + (b.saldo < 0 ? " neg" : "") }, pesos(b.saldo)));
   };
   root.replaceChildren(
     h("header", { class: "head" }, h("div", {}, h("h1", {}, "Bolsillos"), h("p", {}, "La plata asignada que sigue en las cuentas de Anaia"))),
     h("h2", { class: "sec" }, "Utilidades de las socias", h("small", {}, "Disponible")),
     h("div", { class: "group" }, socias.map(fila)),
-    h("p", { class: "foot" }, "Cada cierre suma el reparto del mes; los gastos personales registrados con cargo al bolsillo lo restan."),
+    h("p", { class: "foot" }, "Cada cierre suma el reparto del mes. Lo que se paga con Registrar → De un bolsillo lo resta."),
     h("h2", { class: "sec" }, "Fondos"),
     h("div", { class: "group" }, fondos.map(fila)),
-    h("p", { class: "foot" }, "Para pagar la deuda o usar la reinversión, registra un gasto personal con cargo al bolsillo correspondiente."));
+    h("p", { class: "foot" }, "Para pagar el diezmo, la deuda o usar la reinversión: Registrar → De un bolsillo."));
 }
 
 export async function vistaAjustes(root: HTMLElement) {
@@ -95,7 +95,7 @@ export async function vistaAjustes(root: HTMLElement) {
         h("div", { class: "group" }, a.categorias.map((c: Categoria) => h("button", { class: "row", onclick: () => editarCategoria(c) },
           tile(c.tipo_mov === "gasto" ? "tag" : c.tipo_mov === "comision_bold" ? "card" : "bank", c.activa ? "peach" : "butter"),
           h("div", { class: "txt" }, h("div", { class: "t" }, c.nombre),
-            h("div", { class: "s" }, [c.activa ? "" : "Inactiva", c.es_fijo_mensual ? "Fijo mensual" : "", c.regla_mes === "anterior" ? "Va al mes anterior" : "", c.regla_mes === "cupo" ? "Vale de sueldo" : "", c.tope_mensual ? `Tope ${pesos(c.tope_mensual)}` : ""].filter(Boolean).join(" · ") || "Variable")),
+            h("div", { class: "s" }, [c.activa ? "" : "Inactiva", c.es_fijo_mensual ? "Fijo mensual" : "", c.regla_mes === "anterior" ? "Va al mes anterior" : "", c.regla_mes === "cupo" ? "Vale de sueldo" : "", c.tope_mensual ? `Sueldo ${pesos(c.tope_mensual)}` : "", c.monto_fijo ? `Fijo ${pesos(c.monto_fijo)} al mes` : ""].filter(Boolean).join(", ") || "Variable")),
           icon("right")))),
         h("h2", { class: "sec" }, "Entrada con PIN"),
         seccionPIN(a),
@@ -113,6 +113,7 @@ function editarCategoria(c?: Categoria) {
   const anterior = h("input", { type: "checkbox", class: "toggle", id: "cat-a", role: "switch", checked: c?.regla_mes === "anterior" });
   const activa = h("input", { type: "checkbox", class: "toggle", id: "cat-on", role: "switch", checked: c ? c.activa : true });
   const tope = inputPesos({ id: "cat-t", placeholder: "Sin tope" }, c?.tope_mensual ?? undefined);
+  const montoFijo = inputPesos({ id: "cat-mf", placeholder: "No es fijo" }, c?.monto_fijo ?? undefined);
   const tipo = h("select", { id: "cat-tipo" }, [["gasto", "Gasto"], ["comision_bold", "Comisión Bold"], ["cargo_bancario", "Cargo bancario"]].map(([v, t]) => h("option", { value: v, selected: c?.tipo_mov === v }, t)));
   let close = () => {};
   const form = h("form", { class: "stack-gap", onsubmit: async (e: Event) => {
@@ -120,19 +121,23 @@ function editarCategoria(c?: Categoria) {
     try {
       await api("POST", "/api/ajustes/categorias", { id: c?.id ?? 0, nombre: nombre.value.trim(), es_fijo_mensual: fijo.checked,
         regla_mes: c?.regla_mes === "cupo" ? "cupo" : anterior.checked ? "anterior" : "mismo", tope_mensual: leerPesos(tope.value) || null, tipo_mov: tipo.value, activa: activa.checked });
+      if (c && c.regla_mes !== "cupo" && leerPesos(montoFijo.value) !== (c.monto_fijo ?? 0))
+        await api("PUT", `/api/ajustes/fijos/${c.id}`, { monto: leerPesos(montoFijo.value) });
       toast("Categoría guardada"); close(); await cargarCatalogo(); refrescar();
     } catch (err: any) { toast(err.message, true); }
   } },
     h("div", { class: "group" },
       h("div", { class: "field" }, h("label", { for: "cat-n" }, "Nombre"), nombre),
       h("div", { class: "field" }, h("label", { for: "cat-tipo" }, "Se registra como"), tipo),
-      h("div", { class: "field" }, h("label", { for: "cat-t" }, "Tope mensual"), tope)),
+      c?.regla_mes === "cupo" ? h("div", { class: "field" }, h("label", { for: "cat-t" }, "Sueldo mensual"), tope)
+        : h("div", { class: "field" }, h("label", { for: "cat-t" }, "Tope mensual"), tope),
+      c && c.regla_mes !== "cupo" ? h("div", { class: "field" }, h("label", { for: "cat-mf" }, "Valor fijo cada mes"), montoFijo) : ""),
     h("div", { class: "group" },
       h("div", { class: "field" }, h("label", { for: "cat-f" }, "Se paga una vez al mes"), fijo),
       c?.regla_mes === "cupo" ? h("div", { class: "field" }, h("span", { class: "l" }, "Vale de sueldo"), h("span", { class: "hint", style: "margin-left:auto;text-align:right" }, "Llena el mes abierto más antiguo hasta el tope"))
         : h("div", { class: "field" }, h("label", { for: "cat-a" }, "Va al mes anterior"), anterior),
       c ? h("div", { class: "field" }, h("label", { for: "cat-on" }, "Activa"), activa) : ""),
-    h("p", { class: "foot" }, "Fijo mensual: avisa si falta o si aparece dos veces. Mes anterior: el arriendo pagado el 2 de diciembre cuenta en noviembre."),
+    h("p", { class: "foot" }, "Valor fijo cada mes: el cierre lo cuenta como gasto aunque no se haya pagado y lo deja en Por pagar hasta que llegue el comprobante. Mes anterior: el arriendo pagado el 3 de diciembre cuenta en noviembre."),
     h("button", { class: "pill primary big", type: "submit" }, "Guardar categoría"));
   close = sheet(c ? c.nombre : "Nueva categoría", form);
 }

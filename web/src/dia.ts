@@ -1,9 +1,37 @@
 // Cierre del día del turno. Reemplaza el mensaje diario al grupo
 // Administrativo: ventas por método (como las da Fresha), canjes de tarjeta
 // regalo aparte (no es plata que entra) y conteo de la caja.
-import { h, api, pesos, tile, inputPesos, leerPesos, toast, fechaLarga, empty } from "./lib";
+import { h, api, pesos, tile, inputPesos, leerPesos, toast, fechaLarga, empty, sheet } from "./lib";
 import { abrirRegistro } from "./registrar";
-import { refrescar } from "./state";
+import { refrescar, esSocia, state, cargarCatalogo } from "./state";
+
+/** Recojo de caja: una socia se lleva efectivo de la caja del spa a la caja mayor. */
+function abrirRecojo(enCaja: number) {
+  const cat = state.cat!;
+  const caja = cat.cuentas.find((c) => c.clave === "caja");
+  const mayor = cat.cuentas.find((c) => c.clave === "caja_mayor");
+  if (!caja || !mayor) return toast("Falta la Caja mayor en Ajustes.", true);
+  const monto = inputPesos({ "aria-label": "Valor que recoges", id: "r-monto" });
+  const guardar = h("button", { class: "pill dark big", type: "submit" }, "Guardar recojo");
+  let close = () => {};
+  const form = h("form", { class: "registro", novalidate: true, onsubmit: async (e: Event) => {
+    e.preventDefault();
+    const v = leerPesos(monto.value);
+    if (!v) return toast("Escribe cuánto recoges.", true), monto.focus();
+    guardar.disabled = true;
+    try {
+      await api("POST", "/api/traslados", { origen: caja.id, destino: mayor.id, monto: v, fecha: cat.hoy, descripcion: `Recojo de caja (${state.user!.nombre})` });
+      toast(`Recojo de ${pesos(v)} guardado: pasó a Caja mayor`);
+      close();
+      await cargarCatalogo();
+      refrescar();
+    } catch (err: any) { toast(err.message, true); guardar.disabled = false; }
+  } },
+    h("div", { class: "valor" }, monto),
+    h("p", { class: "foot", style: "margin:-6px 2px 0" }, `Sale de la Caja del spa y entra a la Caja mayor. No es gasto ni venta. Ahora la caja debería tener ${pesos(enCaja)}.`),
+    guardar);
+  close = sheet("Recojo de caja", form);
+}
 
 export async function vistaDia(root: HTMLElement) {
   const r = await api("GET", "/api/dia");
@@ -14,7 +42,7 @@ export async function vistaDia(root: HTMLElement) {
     r.ultimos.length ? h("div", { class: "group" }, r.ultimos.map((c: any) => h("div", { class: "row" },
       tile(c.diferencia === 0 ? "check" : "alert", c.diferencia === 0 ? "mint" : "rose"),
       h("div", { class: "txt" }, h("div", { class: "t" }, fechaLarga(c.fecha)),
-        h("div", { class: "s" }, c.nota || `Cerró ${c.usuario} · ${c.citas} citas`)),
+        h("div", { class: "s" }, c.nota || `Cerró ${c.usuario}, ${c.citas} ${c.citas === 1 ? "cita" : "citas"}`)),
       h("div", { class: "v" }, pesos(c.ventas_efectivo + c.ventas_bancolombia + c.ventas_datafono),
         h("small", {}, c.diferencia === 0 ? "caja cuadra" : `caja ${pesos(c.diferencia)}`)))))
       : h("div", { class: "group" }, empty("cash", "mint", "Todavía no hay cierres", "El primero aparece aquí cuando el turno cierre el día.")));
@@ -39,7 +67,9 @@ export async function vistaDia(root: HTMLElement) {
   const esperado = h("span", { class: "n num" });
   const dif = h("span", { class: "n num" });
   const difLbl = h("span", {});
+  const ventasEf = h("span", {}, "+$0");
   const calc = () => {
+    ventasEf.textContent = "+" + pesos(leerPesos(ef.value));
     total.textContent = pesos(leerPesos(ef.value) + leerPesos(bc.value) + leerPesos(bd.value));
     const e = d.saldo_inicial + leerPesos(ef.value) + d.entradas - d.total_salidas;
     esperado.textContent = pesos(e);
@@ -78,18 +108,22 @@ export async function vistaDia(root: HTMLElement) {
       h("div", { class: "field" }, h("label", { for: "d-ci" }, "Citas agendadas"), citas)),
     h("p", { class: "foot" }, "Los canjes no suman: la plata entró el día que se vendió la tarjeta."),
 
-    h("h2", { class: "sec" }, "Caja", h("button", { type: "button", class: "pill sm", onclick: () => abrirRegistro("gasto") }, "+ Gasto de caja")),
+    h("h2", { class: "sec" }, "Caja", h("span", { class: "acciones" },
+      esSocia() ? h("button", { type: "button", class: "pill sm", onclick: () => abrirRecojo(d.saldo_inicial + leerPesos(ef.value) + d.entradas - d.total_salidas) }, "Recojo") : "",
+      h("button", { type: "button", class: "pill sm", onclick: () => abrirRegistro("gasto") }, "+ Gasto de caja"))),
     h("div", { class: "group" },
       h("div", { class: "row plain" }, h("div", { class: "txt t" }, "Había al abrir"), h("div", { class: "v" }, pesos(d.saldo_inicial))),
-      d.salidas.map((x: any) => h("div", { class: "row plain" }, h("div", { class: "txt" }, h("div", { class: "t" }, x.descripcion), h("div", { class: "s" }, "Salió de caja")), h("div", { class: "v neg" }, "−" + pesos(x.monto)))),
-      d.entradas ? h("div", { class: "row plain" }, h("div", { class: "txt t" }, "Entró a caja (traslados)"), h("div", { class: "v pos" }, "+" + pesos(d.entradas))) : "",
+      h("div", { class: "row plain" }, h("div", { class: "txt t" }, "Ventas en efectivo de hoy"), h("div", { class: "v pos" }, ventasEf)),
+      d.salidas.map((x: any) => h("div", { class: "row plain" }, h("div", { class: "txt" }, h("div", { class: "t" }, x.descripcion),
+        h("div", { class: "s" }, x.tipo === "traslado" ? "Pasó a otra caja" : x.tipo === "gasto" ? "Gasto pagado en efectivo" : "Salió de caja")), h("div", { class: "v neg" }, "−" + pesos(x.monto)))),
+      (d.detalle_entradas ?? []).map((x: any) => h("div", { class: "row plain" }, h("div", { class: "txt" }, h("div", { class: "t" }, x.descripcion), h("div", { class: "s" }, "Entró a caja")), h("div", { class: "v pos" }, "+" + pesos(x.monto)))),
       h("div", { class: "result" }, "Debería haber", esperado)),
     h("div", { class: "group amount" }, contado, h("div", { class: "lbl" }, "Contado en caja")),
     h("div", { class: "trio", style: "grid-template-columns:1fr" }, h("div", { class: "metric" }, h("div", { class: "k" }, difLbl), dif)),
     h("div", { class: "group" }, h("div", { class: "field stack" }, h("label", { for: "d-no" }, "Nota"), nota)),
     enviar);
 
-  root.replaceChildren(head, h("div", { class: "split two" }, form, historial));
+  root.replaceChildren(head, h("div", { class: "split dia" }, form, historial));
 }
 
 function resumen(ef: number, bc: number, bd: number, cj: number) {

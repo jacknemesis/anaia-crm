@@ -31,12 +31,20 @@ const (
 	// sin identificar) a las utilidades del mes como otro ingreso. No mueve
 	// plata entre cuentas: solo deja de estar apartada.
 	Liberacion Tipo = "liberacion"
+	// Causacion deja un gasto fijo del mes (arriendo, sueldo de una socia)
+	// como gasto aunque todavía no se haya pagado. La plata queda apartada en
+	// el bolsillo "Por pagar" hasta que llega el comprobante.
+	Causacion Tipo = "causacion"
+	// PagoPendiente paga lo causado: sale de la cuenta y del bolsillo "Por
+	// pagar", sin volver a contar como gasto.
+	PagoPendiente Tipo = "pago_pendiente"
 )
 
 var tiposValidos = map[Tipo]bool{
 	Venta: true, Abono: true, Gasto: true, ComisionBold: true, CargoBancario: true,
 	Reintegro: true, Traslado: true, Devolucion: true, Anulacion: true,
 	RetiroUtilidad: true, AsignacionBolsillo: true, Ajuste: true, Liberacion: true,
+	Causacion: true, PagoPendiente: true,
 }
 
 func (t Tipo) Valido() bool { return tiposValidos[t] }
@@ -47,14 +55,16 @@ func (t Tipo) SignoCuenta() int {
 	switch t {
 	case Venta, Abono, Reintegro:
 		return 1
-	case Gasto, ComisionBold, CargoBancario, Devolucion, Anulacion, RetiroUtilidad:
+	case Gasto, ComisionBold, CargoBancario, Devolucion, Anulacion, RetiroUtilidad, PagoPendiente:
 		return -1
 	}
 	return 0
 }
 
 // RequiereCuenta: todos los tipos mueven plata real salvo la asignación a bolsillos.
-func (t Tipo) RequiereCuenta() bool { return t != AsignacionBolsillo && t != Ajuste && t != Liberacion }
+func (t Tipo) RequiereCuenta() bool {
+	return t != AsignacionBolsillo && t != Ajuste && t != Liberacion && t != Causacion
+}
 
 // ReglaMes indica a qué mes contable va un gasto.
 type ReglaMes string
@@ -128,7 +138,7 @@ func EstadoResultados(lineas []Linea) Resultado {
 		case Devolucion, Anulacion:
 			r.Ventas -= l.Monto
 			r.VentasPorCuenta[l.CuentaID] -= l.Monto
-		case Gasto, ComisionBold, CargoBancario:
+		case Gasto, ComisionBold, CargoBancario, Causacion:
 			r.Gastos += l.Monto
 		case Reintegro:
 			r.Gastos -= l.Monto
@@ -157,8 +167,10 @@ func EfectoBolsillo(l Linea) int64 {
 		return 0
 	}
 	switch l.Tipo {
-	case RetiroUtilidad:
+	case RetiroUtilidad, PagoPendiente:
 		return -l.Monto
+	case Causacion:
+		return l.Monto
 	case AsignacionBolsillo, Ajuste:
 		return int64(l.Signo) * l.Monto
 	}

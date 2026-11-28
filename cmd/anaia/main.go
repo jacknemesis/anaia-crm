@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/jacknemesis/anaia-crm/internal/httpapi"
+	"github.com/jacknemesis/anaia-crm/internal/lector"
 	"github.com/jacknemesis/anaia-crm/internal/store"
 	"github.com/jacknemesis/anaia-crm/web"
 )
@@ -52,6 +53,8 @@ func main() {
 		// El PIN se enciende desde Ajustes; esta variable solo sirve para forzarlo.
 		env("ANAIA_REQUIERE_PIN", "false") == "true",
 		os.Getenv("ANAIA_ALERTAS_TOKEN"))
+	// Lectura de comprobantes con IA: solo si el servidor tiene la clave.
+	api.SetLector(lector.New(os.Getenv("ANTHROPIC_API_KEY")))
 	srv := &http.Server{Addr: env("ANAIA_ADDR", ":8080"), Handler: api.Handler(), ReadHeaderTimeout: 10 * time.Second}
 	go func() {
 		<-ctx.Done()

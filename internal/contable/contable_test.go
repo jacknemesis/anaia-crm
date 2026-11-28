@@ -133,3 +133,24 @@ func TestLiberacionSumaAUtilidad(t *testing.T) {
 		t.Error("pasar un bolsillo a utilidades no usa cuenta")
 	}
 }
+
+func TestCausacionEsGastoYApartaEnBolsillo(t *testing.T) {
+	ls := []Linea{
+		{Tipo: Venta, Monto: 1000, CuentaID: 1},
+		{Tipo: Causacion, Monto: 300, BolsilloID: 9},
+	}
+	r := EstadoResultados(ls)
+	if r.Gastos != 300 || r.Utilidad != 700 {
+		t.Fatalf("causación debe contar como gasto: %+v", r)
+	}
+	if EfectoCuenta(ls[1]) != 0 || EfectoBolsillo(ls[1]) != 300 {
+		t.Fatal("la causación no mueve cuentas y aparta en el bolsillo")
+	}
+	pago := Linea{Tipo: PagoPendiente, Monto: 300, CuentaID: 1, BolsilloID: 9}
+	if r := EstadoResultados([]Linea{pago}); r.Gastos != 0 {
+		t.Fatal("pagar lo causado no vuelve a ser gasto")
+	}
+	if EfectoCuenta(pago) != -300 || EfectoBolsillo(pago) != -300 {
+		t.Fatal("el pago sale de la cuenta y del bolsillo")
+	}
+}

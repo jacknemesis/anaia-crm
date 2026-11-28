@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/jacknemesis/anaia-crm/internal/contable"
+	"github.com/jacknemesis/anaia-crm/internal/lector"
 	"github.com/jacknemesis/anaia-crm/internal/store"
 )
 
@@ -30,7 +31,10 @@ type Server struct {
 	pinForzado   bool // ANAIA_REQUIERE_PIN=true lo fuerza; si no, manda Ajustes
 	alertasToken string
 	loc         *time.Location
+	lector      *lector.Lector
 }
+
+func (s *Server) SetLector(l *lector.Lector) { s.lector = l }
 
 func New(st *store.Store, web fs.FS, uploads string, cookieSecure, pinForzado bool, alertasToken string) *Server {
 	loc, err := time.LoadLocation("America/Bogota")
@@ -67,6 +71,7 @@ func (s *Server) Handler() http.Handler {
 	h("GET /api/dia", todos, s.prepararDia)
 	h("POST /api/dia", todos, s.guardarDia)
 	h("POST /api/movimientos", todos, s.crearMovimiento)
+	h("POST /api/comprobantes/leer", todos, s.leerComprobante)
 	// Espacio Contabilidad (socias).
 	h("GET /api/resumen", socias, s.resumen)
 	h("GET /api/movimientos", socias, s.movimientos)
@@ -86,6 +91,7 @@ func (s *Server) Handler() http.Handler {
 	h("PUT /api/ajustes/config", socias, s.guardarConfig)
 	h("PUT /api/ajustes/socios/{id}", socias, s.guardarSocio)
 	h("POST /api/ajustes/categorias", socias, s.guardarCategoria)
+	h("PUT /api/ajustes/fijos/{id}", socias, s.guardarFijo)
 	h("PUT /api/ajustes/saldos-iniciales", socias, s.saldosIniciales)
 	h("POST /api/ajustes/usuarios", socias, s.crearUsuario)
 	h("PUT /api/ajustes/usuarios/{id}", socias, s.actualizarUsuario)
@@ -125,6 +131,10 @@ func decode(r *http.Request, v any) error {
 }
 
 func (s *Server) hoy() time.Time {
+	// ANAIA_HOY (AAAA-MM-DD) fija la fecha solo para pruebas locales.
+	if t, err := time.Parse("2006-01-02", os.Getenv("ANAIA_HOY")); err == nil {
+		return t
+	}
 	n := time.Now().In(s.loc)
 	return time.Date(n.Year(), n.Month(), n.Day(), 0, 0, 0, 0, time.UTC)
 }
@@ -272,8 +282,19 @@ func (s *Server) catalogo(w http.ResponseWriter, r *http.Request) {
 		failErr(w, err)
 		return
 	}
-	out := map[string]any{"cuentas": cs, "categorias": cats, "hoy": s.hoy().Format("2006-01-02"), "bolsillos": []store.Bolsillo{}}
+	out := map[string]any{"cuentas": cs, "categorias": cats, "hoy": s.hoy().Format("2006-01-02"), "bolsillos": []store.Bolsillo{},
+		"lectura": s.lector.Activo(), "cupos": []store.CupoVale{}}
 	if u.EsSocia() {
+		cupos, err := s.st.CuposVales(r.Context(), s.hoy())
+		if err != nil {
+			failErr(w, err)
+			return
+		}
+		out["cupos"] = cupos
+		if out["mes_abierto"], err = s.st.MesAbierto(r.Context(), s.hoy()); err != nil {
+			failErr(w, err)
+			return
+		}
 		b, err := s.st.Bolsillos(r.Context())
 		if err != nil {
 			failErr(w, err)
@@ -425,12 +446,70 @@ func (s *Server) crearMovimiento(w http.ResponseWriter, r *http.Request) {
 		dst.Close()
 		m.Comprobante = nombre
 	}
+	// Todo pago por banco lleva la captura del comprobante.
+	if m.Comprobante == "" && (m.Tipo == contable.Gasto || m.Tipo == contable.ComisionBold || m.Tipo == contable.CargoBancario) && m.CuentaID != 0 {
+		if cs, err := s.st.Cuentas(r.Context()); err == nil {
+			for _, c := range cs {
+				if c.ID == m.CuentaID && (c.Clave == "bancolombia" || c.Clave == "bold") {
+					fail(w, 400, "adjunta la captura del pago: todo pago por "+c.Nombre+" lleva comprobante")
+					return
+				}
+			}
+		}
+	}
 	partes, err := s.st.RegistrarConDetalle(r.Context(), m)
 	if err != nil {
 		failErr(w, err)
 		return
 	}
 	writeJSON(w, 201, map[string]any{"partes": partes})
+}
+
+// leerComprobante recibe la foto de un pago y devuelve lo que la IA lee en
+// ella. No guarda nada: el registro lo confirma la persona.
+func (s *Server) leerComprobante(w http.ResponseWriter, r *http.Request) {
+	if !s.lector.Activo() {
+		fail(w, 503, lector.ErrSinClave.Error())
+		return
+	}
+	if err := r.ParseMultipartForm(12 << 20); err != nil {
+		fail(w, 400, "la foto pesa más de 12 MB")
+		return
+	}
+	file, hdr, err := r.FormFile("comprobante")
+	if err != nil {
+		fail(w, 400, "falta la foto del comprobante")
+		return
+	}
+	defer file.Close()
+	data, err := io.ReadAll(io.LimitReader(file, 12<<20))
+	if err != nil {
+		failErr(w, err)
+		return
+	}
+	l, err := s.lector.Leer(r.Context(), data, hdr.Header.Get("Content-Type"), s.hoy())
+	if err != nil {
+		slog.Warn("lectura de comprobante", "err", err)
+		fail(w, 422, "No pude leer el comprobante. Escribe el valor a mano.")
+		return
+	}
+	writeJSON(w, 200, l)
+}
+
+func (s *Server) guardarFijo(w http.ResponseWriter, r *http.Request) {
+	id, _ := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	var in struct {
+		Monto int64 `json:"monto"`
+	}
+	if err := decode(r, &in); err != nil {
+		failErr(w, err)
+		return
+	}
+	if err := s.st.GuardarMontoFijo(r.Context(), id, in.Monto); err != nil {
+		failErr(w, err)
+		return
+	}
+	writeJSON(w, 200, map[string]bool{"ok": true})
 }
 
 func (s *Server) comprobante(w http.ResponseWriter, r *http.Request) {

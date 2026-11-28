@@ -187,7 +187,7 @@ func (s *Store) Bolsillos(ctx context.Context) ([]Bolsillo, error) {
 	rows, err := s.DB.QueryContext(ctx, `
 		SELECT b.id,b.clave,b.nombre,b.socio_id,b.solo_usuario_id,b.saldo_inicial,
 		  b.saldo_inicial + COALESCE((SELECT SUM(m.signo*m.monto) FROM movimiento m
-		    WHERE m.bolsillo_id=b.id AND m.tipo IN ('retiro_utilidad','asignacion_bolsillo','ajuste','liberacion')),0)
+		    WHERE m.bolsillo_id=b.id AND m.tipo IN ('retiro_utilidad','asignacion_bolsillo','ajuste','liberacion','causacion','pago_pendiente')),0)
 		FROM bolsillo b ORDER BY b.orden`)
 	if err != nil {
 		return nil, err
@@ -220,10 +220,15 @@ type Categoria struct {
 	TipoMov       contable.Tipo     `json:"tipo_mov"`
 	Activa        bool              `json:"activa"`
 	SocioID       *int64            `json:"socio_id"`
+	// Grupo es una de las seis categorías del Excel (Nómina, Administrativo,
+	// Servicios, Publicitario, Arriendo, Insumos) u otra agrupación del cierre.
+	Grupo string `json:"grupo"`
+	// MontoFijo: lo que se paga todos los meses (el arriendo).
+	MontoFijo *int64 `json:"monto_fijo"`
 }
 
 func (s *Store) Categorias(ctx context.Context) ([]Categoria, error) {
-	rows, err := s.DB.QueryContext(ctx, `SELECT id,nombre,es_fijo_mensual,regla_mes,tope_mensual,tipo_mov,activa,socio_id FROM categoria_gasto ORDER BY orden,nombre`)
+	rows, err := s.DB.QueryContext(ctx, `SELECT id,nombre,es_fijo_mensual,regla_mes,tope_mensual,tipo_mov,activa,socio_id,grupo,monto_fijo FROM categoria_gasto ORDER BY orden,nombre`)
 	if err != nil {
 		return nil, err
 	}
@@ -231,9 +236,12 @@ func (s *Store) Categorias(ctx context.Context) ([]Categoria, error) {
 	var out []Categoria
 	for rows.Next() {
 		var c Categoria
-		var tope, socio sql.NullInt64
-		if err := rows.Scan(&c.ID, &c.Nombre, &c.EsFijoMensual, &c.ReglaMes, &tope, &c.TipoMov, &c.Activa, &socio); err != nil {
+		var tope, socio, fijo sql.NullInt64
+		if err := rows.Scan(&c.ID, &c.Nombre, &c.EsFijoMensual, &c.ReglaMes, &tope, &c.TipoMov, &c.Activa, &socio, &c.Grupo, &fijo); err != nil {
 			return nil, err
+		}
+		if fijo.Valid {
+			c.MontoFijo = &fijo.Int64
 		}
 		if socio.Valid {
 			c.SocioID = &socio.Int64
@@ -267,9 +275,12 @@ func (s *Store) GuardarCategoria(ctx context.Context, c Categoria) error {
 		c.TipoMov = contable.Gasto
 	}
 	if c.ID == 0 {
-		_, err := s.DB.ExecContext(ctx, `INSERT INTO categoria_gasto(nombre,es_fijo_mensual,regla_mes,tope_mensual,tipo_mov,orden)
-			VALUES (?,?,?,?,?,(SELECT COALESCE(MAX(orden),0)+1 FROM categoria_gasto c2))`,
-			c.Nombre, c.EsFijoMensual, c.ReglaMes, c.TopeMensual, c.TipoMov)
+		if c.Grupo == "" {
+			c.Grupo = c.Nombre
+		}
+		_, err := s.DB.ExecContext(ctx, `INSERT INTO categoria_gasto(nombre,es_fijo_mensual,regla_mes,tope_mensual,tipo_mov,grupo,orden)
+			VALUES (?,?,?,?,?,?,(SELECT COALESCE(MAX(orden),0)+1 FROM categoria_gasto c2))`,
+			c.Nombre, c.EsFijoMensual, c.ReglaMes, c.TopeMensual, c.TipoMov, c.Grupo)
 		return err
 	}
 	if c.ReglaMes == contable.PorCupo && c.TopeMensual == nil {
@@ -390,7 +401,8 @@ func (s *Store) MesCerrado(ctx context.Context, mes contable.Mes) (bool, error) 
 
 // Registrar valida y guarda un movimiento. Es el único camino de escritura.
 func (s *Store) Registrar(ctx context.Context, m NuevoMovimiento) (int64, error) {
-	if !m.Tipo.Valido() || m.Tipo == contable.Traslado || m.Tipo == contable.AsignacionBolsillo {
+	if !m.Tipo.Valido() || m.Tipo == contable.Traslado || m.Tipo == contable.AsignacionBolsillo ||
+		m.Tipo == contable.Causacion || m.Tipo == contable.PagoPendiente {
 		return 0, fmt.Errorf("tipo %q no se registra por esta vía", m.Tipo)
 	}
 	if m.Monto <= 0 {
@@ -408,7 +420,7 @@ func (s *Store) Registrar(ctx context.Context, m NuevoMovimiento) (int64, error)
 		}
 		var saldo int64
 		if err := s.DB.QueryRowContext(ctx, `SELECT b.saldo_inicial + COALESCE((SELECT SUM(m.signo*m.monto) FROM movimiento m
-			WHERE m.bolsillo_id=b.id AND m.tipo IN ('retiro_utilidad','asignacion_bolsillo','ajuste','liberacion')),0)
+			WHERE m.bolsillo_id=b.id AND m.tipo IN ('retiro_utilidad','asignacion_bolsillo','ajuste','liberacion','causacion','pago_pendiente')),0)
 			FROM bolsillo b WHERE b.id=?`, m.BolsilloID).Scan(&saldo); err != nil {
 			return 0, ErrNoExiste
 		}
@@ -578,17 +590,18 @@ func (s *Store) lineas(ctx context.Context, mes contable.Mes) ([]contable.Linea,
 
 type GastoCategoria struct {
 	Categoria string `json:"categoria"`
+	Grupo     string `json:"grupo"`
 	Total     int64  `json:"total"`
 	Veces     int    `json:"veces"`
 }
 
 func (s *Store) GastosPorCategoria(ctx context.Context, mes contable.Mes) ([]GastoCategoria, error) {
 	rows, err := s.DB.QueryContext(ctx, `
-		SELECT COALESCE(g.nombre,'Sin categoría'),
+		SELECT COALESCE(g.nombre,'Sin categoría'), COALESCE(NULLIF(g.grupo,''),g.nombre,'Otros'),
 		  SUM(CASE WHEN m.tipo='reintegro' THEN -m.monto ELSE m.monto END), COUNT(*)
 		FROM movimiento m LEFT JOIN categoria_gasto g ON g.id=m.categoria_id
-		WHERE m.mes_contable=? AND m.tipo IN ('gasto','comision_bold','cargo_bancario','reintegro')
-		GROUP BY g.nombre ORDER BY 2 DESC`, string(mes))
+		WHERE m.mes_contable=? AND m.tipo IN ('gasto','comision_bold','cargo_bancario','reintegro','causacion')
+		GROUP BY g.nombre, g.grupo ORDER BY 3 DESC`, string(mes))
 	if err != nil {
 		return nil, err
 	}
@@ -596,7 +609,7 @@ func (s *Store) GastosPorCategoria(ctx context.Context, mes contable.Mes) ([]Gas
 	out := []GastoCategoria{}
 	for rows.Next() {
 		var g GastoCategoria
-		if err := rows.Scan(&g.Categoria, &g.Total, &g.Veces); err != nil {
+		if err := rows.Scan(&g.Categoria, &g.Grupo, &g.Total, &g.Veces); err != nil {
 			return nil, err
 		}
 		out = append(out, g)
@@ -784,6 +797,10 @@ type VistaCierre struct {
 	Cascada   *contable.Cascada  `json:"cascada,omitempty"`
 	Error     string             `json:"error,omitempty"`
 	DiezmoPct int64              `json:"diezmo_pct_bp"`
+	// Fijos del mes (arriendo, sueldos de las socias) con lo pagado y lo que
+	// falta. PorPagar es lo que falta: entra como gasto del mes al cerrar.
+	Fijos    []Fijo `json:"fijos"`
+	PorPagar int64  `json:"por_pagar"`
 }
 
 func (s *Store) entradaCierre(ctx context.Context, utilidad int64, man ManualesCierre) (contable.EntradaCierre, error) {
@@ -836,10 +853,16 @@ func (s *Store) VerCierre(ctx context.Context, mes contable.Mes, man ManualesCie
 	if v.Gastos, err = s.GastosPorCategoria(ctx, mes); err != nil {
 		return v, err
 	}
+	if v.Fijos, err = s.Fijos(ctx, mes); err != nil {
+		return v, err
+	}
 	if v.Cerrado {
 		return v, nil
 	}
-	e, err := s.entradaCierre(ctx, v.Resultado.Utilidad, man)
+	for _, f := range v.Fijos {
+		v.PorPagar += f.Pendiente
+	}
+	e, err := s.entradaCierre(ctx, v.Resultado.Utilidad-v.PorPagar, man)
 	if err != nil {
 		return v, err
 	}
@@ -873,7 +896,7 @@ func (s *Store) Cerrar(ctx context.Context, mes contable.Mes, man ManualesCierre
 	}
 	defer tx.Rollback()
 	r, err := tx.ExecContext(ctx, `INSERT INTO cierre_mensual(mes,ventas_total,gastos_total,utilidad,diezmo,reinversion,ahorro_empleada,abono_deuda,detalle_json,nota,cerrado_por)
-		VALUES (?,?,?,?,?,?,?,?,?,?,?)`, string(mes), v.Resultado.Ventas, v.Resultado.Gastos, c.Utilidad,
+		VALUES (?,?,?,?,?,?,?,?,?,?,?)`, string(mes), v.Resultado.Ventas, v.Resultado.Gastos+v.PorPagar, c.Utilidad,
 		c.Diezmo, c.Reinversion, c.AhorroEmpleada, c.AbonoDeuda, detalle, man.Nota, por)
 	if err != nil {
 		return v, err
@@ -894,6 +917,18 @@ func (s *Store) Cerrar(ctx context.Context, mes contable.Mes, man ManualesCierre
 		}
 		_, err := tx.ExecContext(ctx, q, bolsilloID, monto, fecha, string(mes), "Cierre "+string(mes), por, cierreID)
 		return err
+	}
+	// Lo que falta pagar de los fijos queda como gasto del mes y apartado en
+	// "Por pagar" hasta que llegue el comprobante.
+	for _, f := range v.Fijos {
+		if f.Pendiente <= 0 {
+			continue
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO movimiento(tipo,bolsillo_id,categoria_id,monto,signo,fecha_pago,mes_contable,descripcion,registrado_por,cierre_id,estado)
+			SELECT 'causacion',id,?,?,1,?,?,?,?,?,'validado' FROM bolsillo WHERE clave='por_pagar'`,
+			f.CategoriaID, f.Pendiente, fecha, string(mes), "Por pagar al cierre: "+f.Nombre, por, cierreID); err != nil {
+			return v, err
+		}
 	}
 	for _, a := range []struct {
 		clave string
@@ -928,35 +963,9 @@ func (s *Store) RegistrarVale(ctx context.Context, m NuevoMovimiento, c Categori
 		return nil, fmt.Errorf("%s no tiene tope configurado: ponlo en Ajustes", c.Nombre)
 	}
 	actual := contable.MesDe(m.FechaPago)
-	opciones := []contable.Mes{actual.Anterior(), actual}
-	// Si quien registra fija el mes (p. ej. al cargar un mes ya consolidado),
-	// el vale solo puede ir a ese mes; lo que pase del tope sigue la regla.
-	if m.MesContable != "" {
-		opciones = []contable.Mes{m.MesContable}
-	}
-	var candidatos []contable.Mes
-	for _, mes := range opciones {
-		if mes < s.mesArranque(ctx) {
-			continue
-		}
-		cerrado, err := s.MesCerrado(ctx, mes)
-		if err != nil {
-			return nil, err
-		}
-		if !cerrado {
-			candidatos = append(candidatos, mes)
-		}
-	}
-	if len(candidatos) == 0 {
-		return nil, ErrMesCerrado
-	}
-	usado := map[contable.Mes]int64{}
-	for _, mes := range candidatos {
-		var n int64
-		if err := s.DB.QueryRowContext(ctx, `SELECT COALESCE(SUM(monto),0) FROM movimiento WHERE categoria_id=? AND mes_contable=? AND tipo='gasto'`, c.ID, string(mes)).Scan(&n); err != nil {
-			return nil, err
-		}
-		usado[mes] = n
+	candidatos, usado, err := s.cupoVale(ctx, c, actual, m.MesContable)
+	if err != nil {
+		return nil, err
 	}
 	partesCupo, exceso := contable.RepartirCupo(m.Monto, *c.TopeMensual, candidatos, usado)
 	var partes []ParteRegistrada
@@ -1005,10 +1014,60 @@ func (s *Store) RegistrarVale(ctx context.Context, m NuevoMovimiento, c Categori
 // RegistrarConDetalle registra un movimiento y dice en qué mes(es) quedó.
 // Es la entrada que usa la API: los vales por cupo pueden partirse.
 func (s *Store) RegistrarConDetalle(ctx context.Context, m NuevoMovimiento) ([]ParteRegistrada, error) {
+	// Si la categoría tiene algo causado sin pagar (el arriendo de un mes ya
+	// cerrado, el sueldo que una socia no alcanzó a sacar), este pago lo
+	// cubre primero y no vuelve a contar como gasto.
+	if m.CategoriaID != 0 && m.Tipo == contable.Gasto && m.Monto > 0 && m.CuentaID != 0 {
+		pend, err := s.PorPagar(ctx)
+		if err != nil {
+			return nil, err
+		}
+		if p := pend[m.CategoriaID]; p > 0 {
+			parte := min(p, m.Monto)
+			resto := m
+			resto.Monto -= parte
+			var partes []ParteRegistrada
+			if resto.Monto > 0 {
+				if partes, err = s.registrarSinPendiente(ctx, resto); err != nil {
+					return nil, err
+				}
+			}
+			mes, err := s.MesAbierto(ctx, m.FechaPago)
+			if err != nil {
+				return nil, err
+			}
+			if _, err := s.DB.ExecContext(ctx, `INSERT INTO movimiento
+				(tipo,cuenta_id,bolsillo_id,categoria_id,monto,signo,fecha_pago,mes_contable,descripcion,comprobante,registrado_por)
+				SELECT 'pago_pendiente',?,id,?,?,-1,?,?,?,?,? FROM bolsillo WHERE clave='por_pagar'`,
+				m.CuentaID, m.CategoriaID, parte, m.FechaPago.Format("2006-01-02"), string(mes),
+				strings.TrimSpace(m.Descripcion+" (estaba por pagar)"), nullIfEmpty(m.Comprobante), m.RegistradoPor); err != nil {
+				return nil, err
+			}
+			return append([]ParteRegistrada{{Mes: mes, Monto: parte, Tipo: "pago_pendiente"}}, partes...), nil
+		}
+	}
+	return s.registrarSinPendiente(ctx, m)
+}
+
+func (s *Store) registrarSinPendiente(ctx context.Context, m NuevoMovimiento) ([]ParteRegistrada, error) {
 	if m.CategoriaID != 0 && m.Tipo == contable.Gasto {
 		c, err := s.categoria(ctx, m.CategoriaID)
 		if err != nil {
 			return nil, err
+		}
+		// Un fijo (el arriendo) va al mes abierto más antiguo que aún no lo
+		// tenga pagado: el del 3 de diciembre es de noviembre si noviembre
+		// sigue abierto; si se paga antes, es del mes en curso.
+		if m.MesContable == "" && c.ReglaMes != contable.PorCupo && c.MontoFijo != nil && *c.MontoFijo > 0 {
+			if meses, usado, err := s.cupoVale(ctx, c, contable.MesDe(m.FechaPago), ""); err == nil {
+				m.MesContable = meses[len(meses)-1]
+				for _, mes := range meses {
+					if usado[mes] < *c.MontoFijo {
+						m.MesContable = mes
+						break
+					}
+				}
+			}
 		}
 		if c.ReglaMes == contable.PorCupo {
 			if m.Monto <= 0 {

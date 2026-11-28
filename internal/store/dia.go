@@ -27,7 +27,8 @@ type PrepDia struct {
 	SaldoInicial int64        `json:"saldo_inicial"`
 	Salidas      []SalidaCaja `json:"salidas"`
 	TotalSalidas int64        `json:"total_salidas"`
-	Entradas     int64        `json:"entradas"` // traslados que entraron a caja
+	Entradas     int64        `json:"entradas"` // plata que entró a caja ese día fuera de las ventas
+	DetalleEntradas []SalidaCaja `json:"detalle_entradas"`
 	Cerrado      *CierreDia   `json:"cerrado,omitempty"`
 }
 
@@ -74,14 +75,19 @@ func (s *Store) cierreDe(ctx context.Context, fecha string) (*CierreDia, error) 
 // y qué salió de la caja ese día (gastos, vales, recojos).
 func (s *Store) PrepararDia(ctx context.Context, fecha time.Time) (PrepDia, error) {
 	f := fecha.Format("2006-01-02")
-	p := PrepDia{Fecha: f, Salidas: []SalidaCaja{}}
+	p := PrepDia{Fecha: f, Salidas: []SalidaCaja{}, DetalleEntradas: []SalidaCaja{}}
 	var err error
 	if p.Cerrado, err = s.cierreDe(ctx, f); err != nil {
 		return p, err
 	}
-	err = s.DB.QueryRowContext(ctx, `SELECT contado FROM arqueo_caja WHERE fecha<? ORDER BY fecha DESC, id DESC LIMIT 1`, f).Scan(&p.SaldoInicial)
+	// Lo que había al abrir es el último conteo real de la caja antes de este
+	// día (el cierre del turno o un arqueo de una socia). Si nunca se ha
+	// contado, se toma el saldo de la caja según los registros.
+	err = s.DB.QueryRowContext(ctx, `SELECT sr.monto FROM saldo_real sr JOIN cuenta c ON c.id=sr.cuenta_id
+		WHERE c.clave='caja' AND sr.fecha<? ORDER BY sr.fecha DESC, sr.id DESC LIMIT 1`, f).Scan(&p.SaldoInicial)
 	if errors.Is(err, sql.ErrNoRows) {
-		err = s.DB.QueryRowContext(ctx, `SELECT saldo_inicial FROM cuenta WHERE clave='caja'`).Scan(&p.SaldoInicial)
+		err = s.DB.QueryRowContext(ctx, `SELECT c.saldo_inicial + COALESCE((SELECT SUM(m.signo*m.monto) FROM movimiento m
+			WHERE m.cuenta_id=c.id AND m.fecha_pago<?),0) FROM cuenta c WHERE c.clave='caja'`, f).Scan(&p.SaldoInicial)
 	}
 	if err != nil {
 		return p, err
@@ -106,6 +112,7 @@ func (s *Store) PrepararDia(ctx context.Context, fecha time.Time) (PrepDia, erro
 			p.TotalSalidas += x.Monto
 		} else {
 			p.Entradas += x.Monto
+			p.DetalleEntradas = append(p.DetalleEntradas, x)
 		}
 	}
 	return p, rows.Err()

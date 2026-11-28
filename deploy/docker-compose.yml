@@ -26,6 +26,8 @@ services:
       ANAIA_PIN_INICIAL: ${ANAIA_PIN_INICIAL:-}
       ANAIA_COOKIE_SECURE: ${ANAIA_COOKIE_SECURE:-true}
       ANAIA_REQUIERE_PIN: ${ANAIA_REQUIERE_PIN:-false}
+      # Lectura de comprobantes con IA (opcional): la clave va en /opt/anaia/.env.
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
     volumes: [comprobantes:/data/comprobantes]
     ports: ["${ANAIA_PORT:-8080}:8080"]
 volumes:
