@@ -3,7 +3,10 @@ package httpapi
 import (
 	"context"
 	"crypto/subtle"
+	"encoding/json"
 	"errors"
+	"io"
+	"log/slog"
 	"net/http"
 	"strconv"
 	"strings"
@@ -11,6 +14,7 @@ import (
 
 	"github.com/jacknemesis/anaia-crm/internal/alertas"
 	"github.com/jacknemesis/anaia-crm/internal/contable"
+	"github.com/jacknemesis/anaia-crm/internal/extracto"
 	"github.com/jacknemesis/anaia-crm/internal/store"
 )
 
@@ -206,7 +210,6 @@ func (s *Server) activarPIN(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]bool{"requiere_pin": s.requierePIN(r.Context())})
 }
 
-
 func (s *Server) anularMovimiento(w http.ResponseWriter, r *http.Request) {
 	id, _ := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	var in struct {
@@ -221,4 +224,80 @@ func (s *Server) anularMovimiento(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, 200, map[string]bool{"ok": true})
+}
+
+// leerExtracto convierte el archivo en filas para revisar. No guarda nada.
+// CSV y Excel se leen con reglas; foto o PDF, con la IA si está activa.
+func (s *Server) leerExtracto(w http.ResponseWriter, r *http.Request) {
+	if err := r.ParseMultipartForm(20 << 20); err != nil {
+		fail(w, 400, "el archivo pesa más de 20 MB")
+		return
+	}
+	file, hdr, err := r.FormFile("archivo")
+	if err != nil {
+		fail(w, 400, "falta el archivo del extracto")
+		return
+	}
+	defer file.Close()
+	data, err := io.ReadAll(io.LimitReader(file, 20<<20))
+	if err != nil {
+		failErr(w, err)
+		return
+	}
+	nombre := strings.ToLower(hdr.Filename)
+	tipo := hdr.Header.Get("Content-Type")
+	var lec extracto.Lectura
+	switch {
+	case strings.HasSuffix(nombre, ".csv") || strings.HasSuffix(nombre, ".txt") || tipo == "text/csv":
+		lec, err = extracto.LeerCSV(data)
+	case strings.HasSuffix(nombre, ".xlsx"):
+		lec, err = extracto.LeerXLSX(data)
+	case strings.HasSuffix(nombre, ".xls"):
+		fail(w, 400, "ese Excel es del formato viejo (.xls): ábrelo y guárdalo como .xlsx o CSV")
+		return
+	case strings.HasPrefix(tipo, "image/") || tipo == "application/pdf" || strings.HasSuffix(nombre, ".pdf"):
+		if !s.lector.Activo() {
+			fail(w, 503, "Leer fotos o PDF necesita la lectura automática, que aún no está activa. Sube el extracto en CSV o Excel.")
+			return
+		}
+		if strings.HasSuffix(nombre, ".pdf") {
+			tipo = "application/pdf"
+		}
+		lec, err = s.lector.LeerExtracto(r.Context(), data, tipo, s.hoy())
+		if err != nil {
+			slog.Warn("lectura de extracto", "err", err)
+		}
+	default:
+		fail(w, 400, "sube el extracto en CSV, Excel (.xlsx), PDF o una captura")
+		return
+	}
+	if err != nil {
+		fail(w, 422, err.Error())
+		return
+	}
+	writeJSON(w, 200, lec)
+}
+
+// guardarExtracto guarda las filas revisadas y corre el cruce.
+func (s *Server) guardarExtracto(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Cuenta  string          `json:"cuenta"`
+		Formato string          `json:"formato"`
+		Filas   []extracto.Fila `json:"filas"`
+	}
+	dec := json.NewDecoder(io.LimitReader(r.Body, 4<<20))
+	if err := dec.Decode(&in); err != nil {
+		fail(w, 400, "datos inválidos")
+		return
+	}
+	origen := "extracto"
+	if in.Formato == "ia" {
+		origen = "extracto_ia"
+	}
+	res, err := s.st.GuardarExtracto(r.Context(), in.Cuenta, in.Filas, origen, usuario(r).ID)
+	if err != nil {
+		failErr(w, err)
+		return
+	}
+	writeJSON(w, 201, res)
 }

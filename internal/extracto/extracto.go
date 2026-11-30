@@ -91,16 +91,18 @@ var sinTildes = strings.NewReplacer("á", "a", "é", "e", "í", "i", "ó", "o", 
 // LeerCSV detecta el separador (; , o tabulador) y lee la tabla.
 func LeerCSV(b []byte) (Lectura, error) {
 	b = bytes.TrimPrefix(b, []byte("\xef\xbb\xbf"))
-	sep := ','
-	primera := string(b)
-	if i := strings.IndexByte(primera, '\n'); i >= 0 {
-		primera = primera[:i]
-	}
-	if strings.Count(primera, ";") > strings.Count(primera, ",") {
-		sep = ';'
-	}
-	if strings.Count(primera, "\t") > strings.Count(primera, string(sep)) {
-		sep = '\t'
+	// El separador se decide por la línea que más campos tiene entre las
+	// primeras: los bancos ponen títulos sueltos antes del encabezado.
+	sep, mejor := ',', 0
+	for i, linea := range strings.SplitN(string(b), "\n", 15) {
+		if i == 14 {
+			break
+		}
+		for _, c := range []rune{';', '\t', ','} {
+			if n := strings.Count(linea, string(c)); n > mejor {
+				sep, mejor = c, n
+			}
+		}
 	}
 	r := csv.NewReader(bytes.NewReader(b))
 	r.Comma = sep
@@ -111,7 +113,9 @@ func LeerCSV(b []byte) (Lectura, error) {
 		return Lectura{}, fmt.Errorf("no pude leer el CSV: %w", err)
 	}
 	l, err := LeerTabla(tabla)
-	l.Formato = "csv"
+	if l.Formato == "" {
+		l.Formato = "csv"
+	}
 	return l, err
 }
 

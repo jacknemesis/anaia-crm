@@ -24,6 +24,9 @@ type LineaBanco struct {
 	Sentido     int       `json:"sentido"`
 	Monto       int64     `json:"monto"`
 	FechaHora   time.Time `json:"fecha_hora"`
+	Fecha       string    `json:"fecha"`
+	ConHora     bool      `json:"con_hora"` // alertas sí; extractos solo traen el día
+	Origen      string    `json:"origen"`
 	Contraparte string    `json:"contraparte"`
 	Tipo        string    `json:"tipo"`
 	Estado      string    `json:"estado"` // por_revisar | emparejada | venta_dia | ignorada
@@ -55,22 +58,24 @@ func (s *Store) GuardarAlerta(ctx context.Context, l alertas.Linea, origen strin
 	return id, s.Conciliar(ctx)
 }
 
-// Conciliar empareja salidas del banco con movimientos registrados de la misma
-// cuenta, mismo valor y fecha cercana (±3 días), sin repetir parejas.
+// Conciliar empareja lo que vio el banco (salidas, y entradas que no son
+// ventas del día) con movimientos registrados de la misma cuenta, misma
+// dirección, mismo valor y fecha cercana (±3 días), sin repetir parejas.
 func (s *Store) Conciliar(ctx context.Context) error {
-	rows, err := s.DB.QueryContext(ctx, `SELECT id,cuenta_id,monto,fecha FROM extracto_linea
-		WHERE estado_match='por_revisar' AND sentido<0 AND movimiento_id IS NULL`)
+	rows, err := s.DB.QueryContext(ctx, `SELECT id,cuenta_id,monto,fecha,sentido FROM extracto_linea
+		WHERE estado_match='por_revisar' AND movimiento_id IS NULL`)
 	if err != nil {
 		return err
 	}
 	type l struct {
 		id, cuenta, monto int64
 		fecha             time.Time
+		sentido           int
 	}
 	var pend []l
 	for rows.Next() {
 		var x l
-		if err := rows.Scan(&x.id, &x.cuenta, &x.monto, &x.fecha); err != nil {
+		if err := rows.Scan(&x.id, &x.cuenta, &x.monto, &x.fecha, &x.sentido); err != nil {
 			rows.Close()
 			return err
 		}
@@ -80,10 +85,10 @@ func (s *Store) Conciliar(ctx context.Context) error {
 	for _, x := range pend {
 		var mov int64
 		err := s.DB.QueryRowContext(ctx, `SELECT m.id FROM movimiento m
-			WHERE m.cuenta_id=? AND m.signo<0 AND m.monto=? AND m.fecha_pago BETWEEN ? AND ?
+			WHERE m.cuenta_id=? AND m.signo=? AND m.monto=? AND m.fecha_pago BETWEEN ? AND ?
 			AND NOT EXISTS (SELECT 1 FROM extracto_linea e WHERE e.movimiento_id=m.id)
 			ORDER BY ABS(DATEDIFF(m.fecha_pago, ?)), m.id LIMIT 1`,
-			x.cuenta, x.monto, x.fecha.AddDate(0, 0, -3).Format("2006-01-02"), x.fecha.AddDate(0, 0, 3).Format("2006-01-02"), x.fecha.Format("2006-01-02")).Scan(&mov)
+			x.cuenta, x.sentido, x.monto, x.fecha.AddDate(0, 0, -3).Format("2006-01-02"), x.fecha.AddDate(0, 0, 3).Format("2006-01-02"), x.fecha.Format("2006-01-02")).Scan(&mov)
 		if errors.Is(err, sql.ErrNoRows) {
 			continue
 		}
@@ -102,7 +107,7 @@ func (s *Store) Conciliar(ctx context.Context) error {
 // para las salidas que nadie registró (p. ej. ENEL → Luz).
 func (s *Store) LineasBanco(ctx context.Context, mes contable.Mes) ([]LineaBanco, error) {
 	desde := mes.Inicio()
-	rows, err := s.DB.QueryContext(ctx, `SELECT e.id,c.nombre,c.clave,e.sentido,e.monto,COALESCE(e.fecha_hora,e.fecha),e.contraparte,e.tipo,e.estado_match,e.movimiento_id,
+	rows, err := s.DB.QueryContext(ctx, `SELECT e.id,c.nombre,c.clave,e.sentido,e.monto,COALESCE(e.fecha_hora,e.fecha),DATE_FORMAT(e.fecha,'%Y-%m-%d'),e.fecha_hora IS NOT NULL,e.origen,e.contraparte,e.tipo,e.estado_match,e.movimiento_id,
 		(SELECT r.categoria_id FROM regla_auto r WHERE r.categoria_id IS NOT NULL AND UPPER(e.contraparte) LIKE CONCAT('%',r.patron_texto,'%') LIMIT 1)
 		FROM extracto_linea e JOIN cuenta c ON c.id=e.cuenta_id
 		WHERE e.fecha>=? AND e.fecha<? ORDER BY e.fecha DESC, e.id DESC`, desde.Format("2006-01-02"), desde.AddDate(0, 1, 0).Format("2006-01-02"))
@@ -114,7 +119,7 @@ func (s *Store) LineasBanco(ctx context.Context, mes contable.Mes) ([]LineaBanco
 	for rows.Next() {
 		var x LineaBanco
 		var mov, sug sql.NullInt64
-		if err := rows.Scan(&x.ID, &x.Cuenta, &x.CuentaClave, &x.Sentido, &x.Monto, &x.FechaHora, &x.Contraparte, &x.Tipo, &x.Estado, &mov, &sug); err != nil {
+		if err := rows.Scan(&x.ID, &x.Cuenta, &x.CuentaClave, &x.Sentido, &x.Monto, &x.FechaHora, &x.Fecha, &x.ConHora, &x.Origen, &x.Contraparte, &x.Tipo, &x.Estado, &mov, &sug); err != nil {
 			return nil, err
 		}
 		if mov.Valid {

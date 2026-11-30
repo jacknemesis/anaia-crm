@@ -80,6 +80,8 @@ func (s *Server) Handler() http.Handler {
 	h("GET /api/conciliacion", socias, s.conciliacion)
 	h("POST /api/alertas", socias, s.cargarAlerta)
 	h("POST /api/conciliacion/{id}", socias, s.resolverLinea)
+	h("POST /api/extractos/leer", socias, s.leerExtracto)
+	h("POST /api/extractos", socias, s.guardarExtracto)
 	h("PUT /api/ajustes/pin", socias, s.activarPIN)
 	// Entrada de alertas por correo (buzón de la plataforma), con token.
 	mux.HandleFunc("POST /api/alertas/correo", s.alertaCorreo)
