@@ -34,7 +34,7 @@ const A_SEIS: Record<string, string> = {
 };
 const seisGrupos = (gastos: { categoria: string; total: number }[]) => {
   const t: Record<string, number> = Object.fromEntries(SEIS.map((c) => [c, 0]));
-  for (const g of gastos) t[A_SEIS[g.categoria] ?? "Administrativo"] += g.total;
+  for (const g of gastos) if (g.categoria !== "Redondeos") t[A_SEIS[g.categoria] ?? "Administrativo"] += g.total;
   return t;
 };
 
@@ -81,6 +81,9 @@ function frag(r: any, socia: boolean) {
       h("div", { class: "txt" }, h("div", { class: "t" }, c, v ? h("small", {}, `${pct} %`) : ""), h("span", { class: "barra" }, h("i", { style: `width:${(v / mayor) * 100}%` }))),
       h("div", { class: "v num" }, v ? pesos(v) : "Sin gastos"));
   })));
+  // Redondeos: lo que se pagó de más al redondear sueldos, diezmo u otros pagos. Va aparte.
+  const redondeo = gastos.filter((g: any) => g.categoria === "Redondeos").reduce((a: number, g: any) => a + g.total, 0);
+  if (redondeo) out.append(h("p", { class: "foot" }, `Redondeos del mes: ${pesos(redondeo)}. Es lo que se pagó de más al redondear pagos; se descuenta de la utilidad.`));
   return out;
 }
 
