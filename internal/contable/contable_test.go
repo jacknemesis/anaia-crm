@@ -62,7 +62,7 @@ func TestEfectos(t *testing.T) {
 
 func TestCascada(t *testing.T) {
 	socias := []Socia{{ID: 1, PctBP: 6950}, {ID: 2, PctBP: 3050}}
-	// Deuda primero; el diezmo es el 10 % de lo que queda.
+	// Deuda y ahorro primero; el diezmo es el 10 % de lo que queda.
 	c, err := CalcularCascada(EntradaCierre{
 		Utilidad: 10_000_000, DiezmoPctBP: 1000, Reinversion: 200_000,
 		AhorroEmpleada: 300_000, AbonoDeuda: 1_000_000, Socias: socias,
@@ -70,14 +70,20 @@ func TestCascada(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.Diezmo != 900_000 {
-		t.Errorf("diezmo=%d, esperaba 900.000 (10%% de 9.000.000)", c.Diezmo)
+	if c.Diezmo != 870_000 {
+		t.Errorf("diezmo=%d, esperaba 870.000 (10%% de 8.700.000)", c.Diezmo)
 	}
-	if c.SaldoARepartir != 7_600_000 {
+	if c.SaldoARepartir != 7_630_000 {
 		t.Errorf("saldo=%d", c.SaldoARepartir)
 	}
 	if c.Repartos[0].Monto+c.Repartos[1].Monto != c.SaldoARepartir {
 		t.Error("el reparto debe sumar exacto")
+	}
+	// Noviembre 2026 del Excel: 12.428.948 − 500.000 − 426.300 → diezmo 1.150.265.
+	nov, _ := CalcularCascada(EntradaCierre{Utilidad: 12_428_948, DiezmoPctBP: 1000, Reinversion: 300_000,
+		AhorroEmpleada: 426_300, AbonoDeuda: 500_000, Socias: []Socia{{ID: 1, PctBP: 6599}, {ID: 2, PctBP: 3401}}})
+	if nov.Diezmo != 1_150_265 || nov.SaldoARepartir != 10_052_383 {
+		t.Errorf("noviembre: diezmo=%d saldo=%d, el Excel dice 1.150.265 y 10.052.383", nov.Diezmo, nov.SaldoARepartir)
 	}
 	sinDeuda, _ := CalcularCascada(EntradaCierre{Utilidad: 1_000_001, DiezmoPctBP: 1000, Socias: socias})
 	if sinDeuda.Diezmo != 100_000 {

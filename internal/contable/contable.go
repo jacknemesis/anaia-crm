@@ -238,10 +238,11 @@ func CalcularCascada(e EntradaCierre) (Cascada, error) {
 		}
 		return c, nil
 	}
-	// Orden real de Anaia: primero se separa el abono a deuda y el diezmo es
-	// el 10 % de lo que queda; después reinversión y ahorro.
+	// Orden real de Anaia (CONTROL UTILIDADES): se separan el abono a deuda y
+	// el ahorro de la empleada, y el diezmo es el 10 % de lo que queda. La
+	// reinversión sale después y no baja el diezmo.
 	c.Reinversion, c.AhorroEmpleada, c.AbonoDeuda = e.Reinversion, e.AhorroEmpleada, e.AbonoDeuda
-	if base := e.Utilidad - c.AbonoDeuda; base > 0 {
+	if base := e.Utilidad - c.AbonoDeuda - c.AhorroEmpleada; base > 0 {
 		c.Diezmo = redondear(base*e.DiezmoPctBP, 10000)
 	}
 	c.SaldoARepartir = e.Utilidad - c.AbonoDeuda - c.Diezmo - c.Reinversion - c.AhorroEmpleada

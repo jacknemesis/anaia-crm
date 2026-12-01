@@ -86,7 +86,7 @@ export async function vistaCierre(root: HTMLElement) {
   } else if (paso === 2) {
     cuerpo = h("div", {}, cascada(v, true, () => vistaCierre(root)),
       v.error ? h("p", { class: "foot neg", role: "alert" }, v.error === "los porcentajes de las socias deben sumar 100 %" ? "Falta configurar el porcentaje de cada socia en Ajustes (deben sumar 100 %)." : v.error) : "",
-      h("p", { class: "foot" }, `Primero se resta lo que decidas abonar a la deuda; el diezmo es el ${(v.diezmo_pct_bp / 100).toLocaleString("es-CO")} % de lo que queda. Reinversión y ahorro de la empleada los escribes tú.`));
+      h("p", { class: "foot" }, `Primero se restan el abono a la deuda y el ahorro de la empleada; el diezmo es el ${(v.diezmo_pct_bp / 100).toLocaleString("es-CO")} % de lo que queda. La reinversión sale después.`));
   } else {
     const nota = h("textarea", { id: "c-nota", maxlength: 500, placeholder: "Opcional" });
     nota.value = manuales.nota;
@@ -138,7 +138,7 @@ function cascada(v: any, editable: boolean, onChange?: () => void) {
   return h("div", { class: "group cascade" },
     fija("Utilidad del mes", c.utilidad ?? v.resultado.utilidad, "scale", "butter"),
     editable ? editar("abono_deuda", "Abono a deuda", "receipt", "peach", "Lo decides tú, antes del diezmo") : fija("Abono a deuda", c.abono_deuda, "receipt", "peach"),
-    fija("Diezmo", c.diezmo, "leaf", "mint", `${(v.diezmo_pct_bp / 100 || 10).toLocaleString("es-CO")} % después de la deuda`),
+    fija("Diezmo", c.diezmo, "leaf", "mint", `${(v.diezmo_pct_bp / 100 || 10).toLocaleString("es-CO")} % después de deuda y ahorro`),
     editable ? editar("reinversion", "Reinversión", "arrowUp", "sky", "Lo decides tú") : fija("Reinversión", c.reinversion, "arrowUp", "sky"),
     editable ? editar("ahorro_empleada", "Ahorro empleada", "user", "butter", "Seguridad social y liquidación") : fija("Ahorro empleada", c.ahorro_empleada, "user", "butter"),
     fija("Saldo a distribuir", c.saldo_a_repartir, "pocket", "lav"),
@@ -225,7 +225,7 @@ async function dibujar(cv: HTMLCanvasElement, v: any, disponible: boolean) {
   fila("Utilidad del mes", pesos(c.utilidad ?? r.ventas - gastos), { fuerte: true });
   raya();
   if (c.abono_deuda) fila("Abono a deuda", "−" + pesos(c.abono_deuda));
-  fila("Diezmo", "−" + pesos(c.diezmo ?? 0), { sub: `${(v.diezmo_pct_bp / 100 || 10).toLocaleString("es-CO")} % después de la deuda` });
+  fila("Diezmo", "−" + pesos(c.diezmo ?? 0), { sub: `${(v.diezmo_pct_bp / 100 || 10).toLocaleString("es-CO")} % después de deuda y ahorro` });
   if (c.reinversion) fila("Reinversión", "−" + pesos(c.reinversion));
   if (c.ahorro_empleada) fila("Ahorro empleada", "−" + pesos(c.ahorro_empleada));
   fila("Saldo a distribuir", pesos(c.saldo_a_repartir ?? 0), { fuerte: true });
