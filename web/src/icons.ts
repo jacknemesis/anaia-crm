@@ -39,6 +39,10 @@ const P: Record<string, string> = {
   ins: '<path d="M9.3 3.5h5.4v2.7l2 2.4v10.2a1.7 1.7 0 0 1-1.7 1.7H9a1.7 1.7 0 0 1-1.7-1.7V8.6l2-2.4zM9.3 6.2h5.4M12 11.3c1.2 1.4 1.7 2.3 1.7 3a1.7 1.7 0 0 1-3.4 0c0-.7.5-1.6 1.7-3z"/>',
   gallery: '<rect x="3.5" y="4.5" width="17" height="15" rx="3"/><circle cx="9" cy="9.7" r="1.6"/><path d="m4 17 4.6-4.4 3.4 3 3-2.6 5 4.3"/>',
   eye: '<path d="M2.8 12S6.2 5.8 12 5.8 21.2 12 21.2 12 17.8 18.2 12 18.2 2.8 12 2.8 12z"/><circle cx="12" cy="12" r="2.8"/>',
+  coins: '<ellipse cx="9.5" cy="7.5" rx="5.5" ry="2.7"/><path d="M4 7.5v4c0 1.5 2.5 2.7 5.5 2.7M4 11.5v4c0 1.5 2.5 2.7 5.5 2.7"/><ellipse cx="15.5" cy="14" rx="5.5" ry="2.7"/><path d="M10 14v3.5c0 1.5 2.5 2.7 5.5 2.7s5.5-1.2 5.5-2.7V14"/>',
+  pie: '<path d="M12 3.5v8.5h8.5A8.5 8.5 0 1 1 12 3.5z"/><path d="M15 3.8a8.5 8.5 0 0 1 5.2 5.2H15z"/>',
+  doc: '<path d="M7 3.5h7l4 4V19a1.5 1.5 0 0 1-1.5 1.5h-9.5A1.5 1.5 0 0 1 5.5 19V5A1.5 1.5 0 0 1 7 3.5z"/><path d="M14 3.5V8h4M9 13h6M9 16.5h4"/>',
+  chat: '<path d="M5 5.5h14a1.5 1.5 0 0 1 1.5 1.5v8.5a1.5 1.5 0 0 1-1.5 1.5h-6.5L8 21v-3.5H5A1.5 1.5 0 0 1 3.5 16V7A1.5 1.5 0 0 1 5 5.5z"/>',
   scale: '<path d="M12 4v16M6 20h12M5 8h14M5 8l-2.5 6a2.5 2.5 0 0 0 5 0zM19 8l-2.5 6a2.5 2.5 0 0 0 5 0z"/>',
 };
 
@@ -65,6 +69,42 @@ export const estiloTipo: Record<string, [string, string, string]> = {
   liberacion: ["pocket", "mint", "Pasado a utilidades"],
 };
 
+// ---------- Marcas propias de las cuentas ----------
+// Cada cuenta tiene su sello dibujado aquí (no son los logos de los bancos):
+// un cuadrado con volumen, su tono y una figura que cuenta qué es.
+interface Sello { a: string; b: string; glifo: string; ink: string; sigla: string }
+const SELLOS: Record<string, Sello> = {
+  bancolombia: { a: "#EFD27A", b: "#C9972B", ink: "#2A1F08", sigla: "Bancolombia",
+    glifo: '<path d="M13 10.5h8.2a4.3 4.3 0 0 1 0 8.6H13zM13 19.1h9.2a4.7 4.7 0 0 1 0 9.4H13z" fill="none" stroke="currentColor" stroke-width="3" stroke-linejoin="round"/><circle cx="28.6" cy="11.4" r="1.9" fill="currentColor"/>' },
+  bold: { a: "#3A3531", b: "#12100F", ink: "#F3E3BF", sigla: "Bold",
+    glifo: '<path d="M14 9v22" stroke="currentColor" stroke-width="3.6" stroke-linecap="round"/><circle cx="21.6" cy="23.2" r="6.2" fill="none" stroke="currentColor" stroke-width="3.6"/><circle cx="29.8" cy="11" r="1.9" fill="#E2BB7A"/>' },
+  bold_datafono: { a: "#6A7580", b: "#38414A", ink: "#F4F2EE", sigla: "Datáfono",
+    glifo: '<rect x="11.5" y="8" width="17" height="24" rx="3.6" fill="none" stroke="currentColor" stroke-width="2.6"/><rect x="14.8" y="11.4" width="10.4" height="5.6" rx="1.4" fill="#E2BB7A"/><path d="M15.2 22h.01M20 22h.01M24.8 22h.01M15.2 26.6h.01M20 26.6h.01M24.8 26.6h.01" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"/>' },
+  caja: { a: "#EADBBD", b: "#C9B087", ink: "#4A3510", sigla: "Caja del spa",
+    glifo: '<rect x="7.5" y="12" width="25" height="16" rx="3.4" fill="none" stroke="currentColor" stroke-width="2.6"/><circle cx="20" cy="20" r="3.6" fill="none" stroke="currentColor" stroke-width="2.6"/><path d="M11.8 16.2v.01M28.2 23.8v.01" stroke="currentColor" stroke-width="2.8" stroke-linecap="round"/>' },
+  caja_mayor: { a: "#A97530", b: "#6B4417", ink: "#FBEBC8", sigla: "Caja mayor",
+    glifo: '<rect x="8.5" y="9" width="23" height="22" rx="3.4" fill="none" stroke="currentColor" stroke-width="2.6"/><circle cx="20" cy="20" r="5" fill="none" stroke="currentColor" stroke-width="2.4"/><path d="M20 20l3-3" stroke="#E2BB7A" stroke-width="2.4" stroke-linecap="round"/><path d="M13 31v2.4M27 31v2.4" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"/>' },
+  caja_social: { a: "#CBD6D2", b: "#93A7A1", ink: "#1F3D38", sigla: "Caja Social",
+    glifo: '<rect x="10.5" y="18" width="19" height="14" rx="3.4" fill="none" stroke="currentColor" stroke-width="2.6"/><path d="M14.6 18v-4.2a5.4 5.4 0 0 1 10.8 0V18" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"/><circle cx="20" cy="25" r="1.8" fill="currentColor"/>' },
+};
+let marcaN = 0;
+/** Sello de una cuenta. `px` es el lado; sin clave conocida devuelve una billetera neutra. */
+export function marca(clave: string, px = 40): HTMLElement {
+  const s = SELLOS[clave] ?? { a: "#D8D2C8", b: "#B3AA9C", ink: "#2A2622", sigla: "", glifo: `<g transform="translate(8 8)" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${P.wallet}</g>` };
+  const id = `mk${++marcaN}`;
+  const el = document.createElement("span");
+  el.className = "marca";
+  el.style.cssText = `width:${px}px;height:${px}px;border-radius:${Math.round(px * 0.3)}px`;
+  el.setAttribute("aria-hidden", "true");
+  el.innerHTML = `<svg viewBox="0 0 40 40" width="${px}" height="${px}" style="color:${s.ink}"><defs>
+    <linearGradient id="${id}f" x1="0" y1="0" x2="0.8" y2="1"><stop offset="0" stop-color="${s.a}"/><stop offset="1" stop-color="${s.b}"/></linearGradient>
+    <linearGradient id="${id}h" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".55"/><stop offset=".5" stop-color="#fff" stop-opacity="0"/></linearGradient></defs>
+    <rect width="40" height="40" rx="12" fill="url(#${id}f)"/>
+    <rect width="40" height="40" rx="12" fill="url(#${id}h)"/>
+    <rect x=".5" y=".5" width="39" height="39" rx="11.5" fill="none" stroke="#000" stroke-opacity=".12"/>${s.glifo}</svg>`;
+  return el;
+}
+
 export const estiloCuenta: Record<string, [string, string]> = {
   bancolombia: ["bank", "sky"],
   bold: ["wallet", "lav"],
@@ -87,4 +127,10 @@ export const estiloBolsillo: Record<string, [string, string]> = {
 /** Íconos de las seis categorías de Jessica. */
 export const iconoCategoria: Record<string, string> = {
   Nómina: "nom", Administrativo: "adm", Servicios: "ser", Publicitario: "pub", Arriendo: "arr", Insumos: "ins",
+};
+
+/** Tono de cada bolsillo en las barras y puntos de Plata (siempre en la familia cálida). */
+export const tonoBolsillo: Record<string, string> = {
+  operacion: "#D6D3D1", util_jessica: "#C08A35", util_julieth: "#E2BB7A", diezmo: "#8F8A85",
+  reinversion: "#6B6560", ahorro_empleada: "#A8A29E", deuda: "#4A4541", sobrante: "#C9B58A", por_pagar: "#B8836B",
 };

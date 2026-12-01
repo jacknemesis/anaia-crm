@@ -1,28 +1,8 @@
 // Bolsillos (utilidades por socia) y Ajustes (porcentajes, saldos de arranque,
 // categorías, usuarios). Solo socias.
 import { h, api, pesos, tile, toast, inputPesos, leerPesos, sheet } from "./lib";
-import { icon, estiloBolsillo, estiloCuenta } from "./icons";
+import { icon, estiloBolsillo, marca } from "./icons";
 import { state, refrescar, cargarCatalogo, Categoria } from "./state";
-
-export async function vistaBolsillos(root: HTMLElement) {
-  const r = await api("GET", `/api/resumen?mes=${state.cat!.hoy.slice(0, 7)}`);
-  const bols: any[] = r.bolsillos ?? [];
-  const socias = bols.filter((b) => b.socio_id);
-  const fondos = bols.filter((b) => !b.socio_id);
-  const fila = (b: any) => {
-    const [ic, col] = estiloBolsillo[b.clave] ?? ["pocket", "lav"];
-    return h("div", { class: "row" }, tile(ic, col), h("div", { class: "txt" }, h("div", { class: "t" }, b.nombre),
-      h("div", { class: "s" }, b.saldo < 0 ? "Anticipo: se cubre con el próximo reparto" : b.clave === "por_pagar" ? "Arriendo y sueldos causados en el cierre, sin pagar todavía" : b.clave === "sobrante" ? "Solo lo ves tú" : "Disponible")), h("div", { class: "v" + (b.saldo < 0 ? " neg" : "") }, pesos(b.saldo)));
-  };
-  root.replaceChildren(
-    h("header", { class: "head" }, h("div", {}, h("h1", {}, "Bolsillos"), h("p", {}, "La plata asignada que sigue en las cuentas de Anaia"))),
-    h("h2", { class: "sec" }, "Utilidades de las socias", h("small", {}, "Disponible")),
-    h("div", { class: "group" }, socias.map(fila)),
-    h("p", { class: "foot" }, "Cada cierre suma el reparto del mes. Lo que se paga con Registrar → De un bolsillo lo resta."),
-    h("h2", { class: "sec" }, "Fondos"),
-    h("div", { class: "group" }, fondos.map(fila)),
-    h("p", { class: "foot" }, "Para pagar el diezmo, la deuda o usar la reinversión: Registrar → De un bolsillo."));
-}
 
 export async function vistaAjustes(root: HTMLElement) {
   const a = await api("GET", "/api/ajustes");
@@ -86,7 +66,7 @@ export async function vistaAjustes(root: HTMLElement) {
         } }, "Guardar reglas"),
 
         h("h2", { class: "sec" }, "Saldos de arranque", h("small", {}, "Al día de corte")),
-        h("div", { class: "group" }, iniC.map((x: any) => { const [ic, col] = estiloCuenta[x.c.clave] ?? ["wallet", "sky"]; return h("div", { class: "row" }, tile(ic, col), h("div", { class: "txt t" }, x.c.nombre), x.inp); })),
+        h("div", { class: "group" }, iniC.map((x: any) => h("div", { class: "row" }, marca(x.c.clave, 36), h("div", { class: "txt t" }, x.c.nombre), x.inp))),
         h("div", { class: "group", style: "margin-top:10px" }, iniB.map((x: any) => { const [ic, col] = estiloBolsillo[x.b.clave] ?? ["pocket", "lav"]; return h("div", { class: "row" }, tile(ic, col), h("div", { class: "txt t" }, x.b.nombre), x.inp); })),
         h("button", { class: "pill sm", style: "margin:8px 4px 0", onclick: guardarIni }, "Guardar saldos de arranque")),
 

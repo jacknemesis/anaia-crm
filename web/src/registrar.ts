@@ -3,7 +3,7 @@
 // abrirOtros guarda los registros poco frecuentes (traslados, devoluciones,
 // ajustes) y solo lo ven las socias.
 import { h, api, sheet, toast, tile, seg, inputPesos, leerPesos, nombreMes, moverMes, mesDe, pesos } from "./lib";
-import { icon, estiloCuenta, iconoCategoria } from "./icons";
+import { icon, estiloCuenta, iconoCategoria, marca } from "./icons";
 import { state, esSocia, refrescar, cargarCatalogo, Cuenta } from "./state";
 
 type Modo = "gasto" | "traslado" | "otro";
@@ -242,11 +242,11 @@ const sugerir = (txt: string) => PISTAS.find(([re]) => re.test(txt))?.[1] ?? "";
 
 type Que = "spa" | "vale_jessica" | "vale_julieth" | "bolsillo";
 
-function opciones<T extends string>(lista: [T, string][], actual: () => T | "", onChange: (v: T) => void, label: string) {
+function opciones<T extends string>(lista: [T, string][], actual: () => T | "", onChange: (v: T) => void, label: string, ico?: (v: T) => Node) {
   const box = h("div", { class: "opciones", role: "group", "aria-label": label });
   const pintar = () => box.querySelectorAll("button").forEach((b) => b.setAttribute("aria-pressed", String((b as HTMLElement).dataset.v === actual())));
   for (const [v, txt] of lista) {
-    box.appendChild(h("button", { type: "button", class: "opcion", "data-v": v, "aria-pressed": "false", onclick: () => { onChange(v); pintar(); } }, txt));
+    box.appendChild(h("button", { type: "button", class: "opcion", "data-v": v, "aria-pressed": "false", onclick: () => { onChange(v); pintar(); } }, ico ? ico(v) : "", txt));
   }
   pintar();
   return Object.assign(box, { pintar });
@@ -308,7 +308,8 @@ export function abrirRegistro(_inicial?: string) {
   const desc = h("input", { id: "f-desc", maxlength: 300, autocomplete: "off", enterkeyhint: "done" });
 
   const queBox = opciones(ques, () => que, (v) => { que = v; actualizar(); }, "Qué fue");
-  const salidaBox = opciones(salidas, () => salida, (v) => { salida = v; actualizar(); }, "Por dónde salió");
+  const claveCuenta: Record<string, string> = { caja: "caja", bancolombia: "bancolombia", bold: "bold" };
+  const salidaBox = opciones(salidas, () => salida, (v) => { salida = v; actualizar(); }, "Por dónde salió", (v) => marca(claveCuenta[v] ?? v, 26));
   let sugerida = "";
   const catBox = (() => {
     const box = h("div", { class: "cat6", role: "group", "aria-label": "Categoría" });
@@ -418,10 +419,13 @@ export function abrirRegistro(_inicial?: string) {
   // Paso 1: la captura. En efectivo se puede seguir sin foto.
   const visor = h("div", { class: "visor" },
     h("span", { class: "esq a" }), h("span", { class: "esq b" }), h("span", { class: "esq c" }), h("span", { class: "esq d" }),
-    h("div", {}, h("b", {}, turno ? "Foto del comprobante" : "Sube la captura del pago"),
+    h("div", { class: "recibo", "aria-hidden": "true" },
+      h("div", { class: "cab" }, h("i", {}), h("i", {})),
+      h("div", { class: "cuerpo" }, h("em", {}, icon("check")), h("u", { class: "val" }), h("u", {}), h("u", { class: "corta" }), h("u", { class: "tapada" }))),
+    h("div", { class: "leyenda" }, h("b", {}, turno ? "Foto del comprobante" : "Sube la captura del pago"),
       h("small", {}, cat.lectura ? "Leo el valor y el banco por ti." : "Todo pago por banco lleva captura.")),
     h("span", { class: "linea" }));
-  const filaGuia = (ico: string, t: string, sub: string) => h("div", { class: "row plain" }, tile(ico, "butter"), h("div", { class: "txt" }, h("div", { class: "t" }, t), h("div", { class: "s" }, sub)));
+  const filaGuia = (ico: string | Node, t: string, sub: string) => h("div", { class: "row plain" }, typeof ico === "string" ? tile(ico, "butter") : ico, h("div", { class: "txt" }, h("div", { class: "t" }, t), h("div", { class: "s" }, sub)));
   const paso1 = h("div", { class: "paso1" },
     visor,
     h("div", { class: "botones2" },
@@ -429,8 +433,8 @@ export function abrirRegistro(_inicial?: string) {
       h("label", { class: "btn2", for: "f-gal" }, icon("gallery"), "Galería")),
     fotoCam, fotoGal,
     h("div", { class: "group guia" },
-      filaGuia("bank", "Bancolombia", "La pantalla de “Transferencia exitosa”"),
-      filaGuia("wallet", "Bold", "El detalle del movimiento, no la lista"),
+      filaGuia(marca("bancolombia", 36), "Bancolombia", "La pantalla de “Transferencia exitosa”"),
+      filaGuia(marca("bold", 36), "Bold", "El detalle del movimiento, no la lista"),
       filaGuia("eye", "Tapa la clave dinámica", "Antes de tomar la captura")),
     h("button", { type: "button", class: "link-sutil sin-foto", onclick: () => irPaso2() }, "Es en efectivo: sigo sin foto"));
 

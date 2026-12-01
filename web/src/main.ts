@@ -1,6 +1,7 @@
 // Arranque: inicio de sesión con PIN, estructura (barra lateral / pestañas) y rutas.
 import { h, api, sheet, tile, toast } from "./lib";
 import { icon } from "./icons";
+import { vistaPlata } from "./plata";
 import { state, cargarCatalogo, Usuario } from "./state";
 import { abrirRegistro } from "./registrar";
 import { vistaInicio } from "./inicio";
@@ -8,7 +9,7 @@ import { vistaMovimientos } from "./movimientos";
 import { vistaDia } from "./dia";
 import { vistaRevisar } from "./revisar";
 import { vistaCierre } from "./cierre";
-import { vistaBolsillos, vistaAjustes } from "./ajustes";
+import { vistaAjustes } from "./ajustes";
 
 // Tres espacios, como los tres grupos de WhatsApp que reemplazan:
 // Día (Administrativo), Contabilidad (la matriz) y Utilidades (solo socias).
@@ -17,12 +18,13 @@ type Ruta = { id: string; nombre: string; ico: string; color: string; vista: (el
 const rutas: Ruta[] = [
   { id: "dia", nombre: "Cierre del día", ico: "cash", color: "mint", vista: vistaDia, roles: ["socia", "staff", "turno"], espacio: "Día" },
   { id: "inicio", nombre: "Inicio", ico: "home", color: "peach", vista: vistaInicio, roles: ["socia"], espacio: "Contabilidad" },
-  { id: "movimientos", nombre: "Movimientos", ico: "list", color: "sky", vista: vistaMovimientos, roles: ["socia"], espacio: "Contabilidad" },
+  { id: "movimientos", nombre: "Movimientos", ico: "chat", color: "sky", vista: vistaMovimientos, roles: ["socia"], espacio: "Contabilidad" },
+  { id: "plata", nombre: "Plata", ico: "coins", color: "butter", vista: vistaPlata, roles: ["socia"], espacio: "Contabilidad" },
   { id: "revisar", nombre: "Por revisar", ico: "bank", color: "sky", vista: vistaRevisar, roles: ["socia"], espacio: "Contabilidad" },
-  { id: "bolsillos", nombre: "Bolsillos", ico: "pocket", color: "lav", vista: vistaBolsillos, roles: ["socia"], espacio: "Utilidades" },
-  { id: "cierre", nombre: "Cierre del mes", ico: "lock", color: "butter", vista: vistaCierre, roles: ["socia"], espacio: "Utilidades" },
-  { id: "ajustes", nombre: "Ajustes", ico: "gear", color: "rose", vista: vistaAjustes, roles: ["socia"], espacio: "Utilidades" },
+  { id: "cierre", nombre: "Utilidades", ico: "pie", color: "rose", vista: vistaCierre, roles: ["socia"], espacio: "Utilidades" },
+  { id: "ajustes", nombre: "Ajustes", ico: "gear", color: "lav", vista: vistaAjustes, roles: ["socia"], espacio: "Utilidades" },
 ];
+const enDock = ["dia", "inicio", "movimientos", "plata", "cierre"];
 
 const root = document.getElementById("root")!;
 let main: HTMLElement;
@@ -139,22 +141,25 @@ function shell() {
     h("div", { class: "who" }, h("span", { class: "avatar sm rose" }, u.nombre[0]), u.nombre,
       h("button", { class: "pill sm", style: "margin-left:auto", onclick: salir }, "Salir")));
 
-  const tab = (r: Ruta) => h("button", { "aria-current": r === actual ? "page" : null, onclick: () => (location.hash = `#/${r.id}`) }, icon(r.ico), ({ dia: "Día", inicio: "Inicio", revisar: "Revisar" } as Record<string, string>)[r.id] ?? r.nombre.split(" ")[0]);
+  const tab = (r: Ruta) => h("button", { "aria-current": r === actual ? "page" : null, onclick: () => (location.hash = `#/${r.id}`) }, icon(r.ico), ({ dia: "Hoy", inicio: "Inicio", movimientos: "Mes", plata: "Plata", cierre: "Utilidades" } as Record<string, string>)[r.id] ?? r.nombre);
   const vis = visibles();
-  const principales = vis.filter((r) => ["inicio", "revisar", "dia"].includes(r.id));
+  const principales = enDock.map((id) => vis.find((r) => r.id === id)).filter(Boolean) as Ruta[];
   const resto = vis.filter((r) => !principales.includes(r));
-  const mas = h("button", { "aria-current": resto.includes(actual) ? "page" : null, onclick: () => {
-    const close = sheet("Más", h("div", { class: "group" },
-      resto.map((r) => h("button", { class: "row", onclick: () => { close(); location.hash = `#/${r.id}`; } }, tile(r.ico, r.color), h("div", { class: "txt t" }, r.nombre))),
-      h("button", { class: "row", onclick: () => { close(); salir(); } }, tile("logout", "peach"), h("div", { class: "txt t" }, `Salir (${u.nombre})`))));
-  } }, icon("more"), "Más");
+  const abrirMas = () => {
+    const close = sheet(u.nombre, h("div", { class: "group" },
+      resto.map((r) => h("button", { class: "row", onclick: () => { close(); location.hash = `#/${r.id}`; } }, tile(r.ico, r.color), h("div", { class: "txt t" }, r.nombre), icon("right"))),
+      h("button", { class: "row", onclick: () => { close(); salir(); } }, tile("logout", "rose"), h("div", { class: "txt t" }, "Salir"))));
+    document.querySelectorAll(".sheet .row > svg").forEach((s) => s.classList.add("chev"));
+  };
   const add = h("button", { class: "add", "aria-label": "Registrar", onclick: () => abrirRegistro() }, icon("plus"));
   const items = principales.map(tab);
   items.splice(Math.min(2, items.length), 0, add);
-  const tabbar = h("nav", { class: "tabbar", "aria-label": "Secciones" }, items, mas);
+  const tabbar = h("nav", { class: "tabbar", "aria-label": "Secciones" }, items);
 
-  // En el celular no hay barra lateral: el logo va arriba, como en el portafolio.
-  const mtop = h("header", { class: "mtop" }, h("img", { src: "/logo.svg", alt: "Anaia Spa", width: 84, height: 50 }));
+  // En el celular no hay barra lateral: el logo a la izquierda y tu inicial a la derecha abre el resto.
+  const mtop = h("header", { class: "mtop" },
+    h("img", { src: "/logo.svg", alt: "Anaia Spa", width: 84, height: 50 }),
+    h("button", { class: "yo", "aria-label": "Más opciones", onclick: abrirMas }, u.nombre[0]));
   root.replaceChildren(h("div", { class: "app" }, side, h("div", {}, mtop, main)), tabbar);
   pintarVista();
 }

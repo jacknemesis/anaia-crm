@@ -1,9 +1,7 @@
 // Inicio: saldo vivo de las tres cuentas, cuadre con los bolsillos, el mes y las alertas.
 import { h, api, pesos, tile, selectorMes, nombreMes, sheet, inputPesos, leerPesos, toast, empty, fechaLarga } from "./lib";
-import { icon, estiloCuenta, estiloBolsillo, iconoCategoria } from "./icons";
-import { state, esSocia, refrescar, Cuenta, Bolsillo } from "./state";
-
-const colorVar: Record<string, string> = { mint: "#B9D6C3", sky: "#BCD0E6", lav: "#CBC0E6", butter: "#E9D49C", peach: "#EEC3AF", rose: "#E9BCC9" };
+import { icon, marca, iconoCategoria } from "./icons";
+import { state, esSocia, refrescar, Cuenta } from "./state";
 
 export async function vistaInicio(root: HTMLElement) {
   const r = await api("GET", `/api/resumen?mes=${state.mes}`);
@@ -11,8 +9,8 @@ export async function vistaInicio(root: HTMLElement) {
   const hoy = state.cat!.hoy;
   root.replaceChildren(
     h("header", { class: "head" },
-      h("div", {}, h("h1", {}, `Hola, ${u.nombre}`), h("p", {}, fechaLarga(hoy))),
-      selectorMes(state.mes, (m) => { state.mes = m; refrescar(); }, hoy.slice(0, 7))),
+      h("div", {}, h("p", { class: "sub" }, fechaLarga(hoy)), h("h1", {}, `Hola, ${u.nombre}`)),
+      h("div", { class: "head-der" }, selectorMes(state.mes, (m) => { state.mes = m; refrescar(); }, hoy.slice(0, 7)))),
     u.rol === "turno" ? vistaTurno(r) : frag(r, esSocia()),
   );
 }
@@ -42,20 +40,22 @@ function dato(k: string, n: number) {
   return h("div", {}, h("span", {}, k), h("b", {}, pesos(n)));
 }
 
-/** Lo primero que se ve: la utilidad del mes y tres cifras. */
+/** Lo primero que se ve: la utilidad del mes, cuánto entró y salió, y lo que hay en cuentas. */
 function tarjetaMes(r: any) {
   const res = r.resultado;
   const entro = res.ventas + (res.otros_ingresos ?? 0);
   const mes = nombreMes(r.mes).split(" ")[0].toLowerCase();
+  const tot = entro + res.gastos || 1;
   return h("section", { class: "oscura", "aria-label": `Resumen de ${mes}` },
     h("div", { class: "et" }, r.cerrado ? `Utilidad de ${mes}, cerrado` : `Utilidad de ${mes}, hasta hoy`),
     h("div", { class: "grande" + (res.utilidad < 0 ? " neg" : "") }, pesos(res.utilidad)),
+    h("div", { class: "flujo", role: "img", "aria-label": `Entró ${pesos(entro)}, salió ${pesos(res.gastos)}` },
+      h("i", { class: "entra", style: `flex:${entro / tot}` }), h("i", { class: "sale", style: `flex:${res.gastos / tot}` })),
     h("div", { class: "tres" }, dato("Entró", entro), dato("Salió", res.gastos), dato("En cuentas", r.invariante?.total_cuentas ?? 0)));
 }
 
 function frag(r: any, socia: boolean) {
   const cuentas: Cuenta[] = r.cuentas ?? [];
-  const bolsillos: Bolsillo[] = r.bolsillos ?? [];
   const out = h("div", { class: "stack-gap" });
 
   out.append(tarjetaMes(r));
@@ -75,15 +75,14 @@ function frag(r: any, socia: boolean) {
     const v = tot[c];
     const pct = suma ? Math.round((v / suma) * 100) : 0;
     return h("div", { class: "cat" + (v ? "" : " vacia") },
-      h("div", { class: "top" }, h("span", { class: "ico", "aria-hidden": "true" }, icon(iconoCategoria[c])), h("span", { class: "pct" }, v ? `${pct} %` : "")),
+      h("div", { class: "top" }, h("span", { class: "ico noche", "aria-hidden": "true" }, icon(iconoCategoria[c])), h("span", { class: "pct" }, v ? `${pct} %` : "")),
       h("div", {}, h("span", { class: "k" }, c), h("span", { class: "v" }, v ? pesos(v) : "Sin gastos")),
       h("span", { class: "barra" }, h("i", { style: `width:${pct}%` })));
   })));
 
-  out.append(h("h2", { class: "sec" }, "Cuentas", h("small", {}, socia ? "Toca una para anotar el saldo del banco" : "")),
-    h("div", { class: "group" }, cuentas.map((c) => filaCuenta(c, socia))));
-
-  if (socia && r.invariante) out.append(tarjetaCuadre(r.invariante, bolsillos));
+  out.append(h("h2", { class: "sec" }, "Cuentas", socia ? h("a", { class: "ver", href: "#/plata" }, "Ver Plata") : ""));
+  out.append(h("div", { class: "cuentas-tira" }, cuentas.map((c) => h("a", { class: "c-tira" + (c.congelada ? " fria" : ""), href: socia ? "#/plata" : undefined },
+    marca(c.clave, 38), h("span", { class: "k" }, c.nombre), h("span", { class: "v num" }, pesos(c.saldo))))));
   return out;
 }
 
@@ -93,38 +92,16 @@ function chev() {
   return s;
 }
 
-function metrica(k: string, n: number, cls = "") {
-  return h("div", { class: "metric" }, h("div", { class: "k" }, k), h("div", { class: "n " + cls }, pesos(n)));
-}
-
-/** La pieza central: lo que hay en las cuentas, partido en operación y bolsillos. */
-function tarjetaCuadre(inv: any, bolsillos: Bolsillo[]) {
-  const partes: [string, number, string][] = [["Operación", Math.max(0, inv.operacion), "#D9C9A8"]];
-  for (const b of bolsillos) partes.push([b.nombre, Math.max(0, b.saldo), colorVar[(estiloBolsillo[b.clave] ?? ["", "lav"])[1]]]);
-  const total = partes.reduce((s, p) => s + p[1], 0) || 1;
-  return h("section", { class: "cuadre", "aria-label": "Cuadre de cuentas y bolsillos" },
-    h("div", { class: "top" },
-      tile(inv.cuadra ? "check" : "alert", inv.cuadra ? "mint" : "rose"),
-      h("div", { class: "estado" }, inv.cuadra ? "Las cuentas respaldan los bolsillos" : `Faltan ${pesos(-inv.operacion)} para respaldar los bolsillos`)),
-    h("div", { class: "total" }, pesos(inv.total_cuentas)),
-    h("div", { class: "lbl" }, "Total en Bancolombia, Bold y caja según lo registrado"),
-    h("div", { class: "bar", role: "img", "aria-label": partes.map((p) => `${p[0]} ${pesos(p[1])}`).join(", ") },
-      partes.filter((p) => p[1] > 0).map((p) => h("i", { style: `flex:${p[1] / total};background:${p[2]}` }))),
-    h("div", { class: "legend" }, partes.map((p) => h("span", {}, h("b", { style: `background:${p[2]}` }), `${p[0]} `, h("strong", { class: "num" }, pesos(p[1]))))),
-  );
-}
-
 function filaCuenta(c: Cuenta, editable: boolean) {
-  const [ic, col] = estiloCuenta[c.clave] ?? ["wallet", "sky"];
   const dif = c.saldo_real !== null ? c.saldo_real - c.saldo : 0;
   const sub = c.congelada ? "Congelada: no se mueve" : c.tipo === "datafono" ? "Ventas por liquidar a la cuenta Bold" : c.saldo_real === null ? "Sin saldo real anotado" : dif === 0 ? `Cuadra con el saldo real del ${c.fecha_real}` : `${dif > 0 ? "Sobran" : "Faltan"} ${pesos(Math.abs(dif))} frente al real`;
-  const kids = [tile(ic, col), h("div", { class: "txt" }, h("div", { class: "t" }, c.nombre), h("div", { class: "s" + (dif ? " neg" : "") }, sub)),
+  const kids = [marca(c.clave, 44), h("div", { class: "txt" }, h("div", { class: "t" }, c.nombre), h("div", { class: "s" + (dif ? " neg" : "") }, sub)),
     h("div", { class: "v" }, pesos(c.saldo)), editable ? chev() : ""];
   if (!editable) return h("div", { class: "row" }, kids);
   return h("button", { class: "row", onclick: () => anotarSaldo(c) }, kids);
 }
 
-function anotarSaldo(c: Cuenta) {
+export function anotarSaldo(c: Cuenta) {
   const monto = inputPesos({ "aria-label": "Saldo real", id: "saldo-real" }, c.saldo_real ?? undefined);
   const fecha = h("input", { type: "date", value: state.cat!.hoy, max: state.cat!.hoy, id: "f-sr" });
   let close = () => {};

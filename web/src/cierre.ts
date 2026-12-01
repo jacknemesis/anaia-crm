@@ -3,7 +3,7 @@
 // diezmo, reinversión, ahorro, saldo a distribuir y porcentajes) → cerrar.
 // Al final genera la imagen del reparto para mandarla al grupo de Utilidades.
 import { h, api, pesos, selectorMes, nombreMes, inputPesos, leerPesos, toast, moverMes, tile } from "./lib";
-import { icon } from "./icons";
+import { icon, marca } from "./icons";
 import { state, cargarCatalogo } from "./state";
 
 let mesCierre = "";
@@ -23,13 +23,13 @@ export async function vistaCierre(root: HTMLElement) {
   const ir = (n: number) => { paso = n; vistaCierre(root); window.scrollTo({ top: 0 }); };
 
   const head = h("header", { class: "head" },
-    h("div", {}, h("h1", {}, "Cierre del mes"), h("p", {}, v.cerrado ? "Cerrado y repartido" : "Utilidad y reparto entre las socias")),
+    h("div", {}, h("p", { class: "sub" }, v.cerrado ? "Cerrado y repartido" : `Borrador de ${nombreMes(mesCierre).split(" ")[0].toLowerCase()}`), h("h1", {}, "Utilidades")),
     selectorMes(mesCierre, (m) => { mesCierre = m; paso = 0; vistaCierre(root); }, actual));
 
   if (v.cerrado) {
     root.replaceChildren(head,
       h("div", { class: "lock" }, icon("lock"), `${nombreMes(mesCierre)} se cerró el ${new Date(v.cerrado_en).toLocaleDateString("es-CO")}. Las correcciones van como ajuste en un mes abierto.`),
-      h("h2", { class: "sec" }, "Reparto"), cascada(v, false),
+      cascada(v, false),
       imagenReparto(v));
     return;
   }
@@ -44,10 +44,11 @@ export async function vistaCierre(root: HTMLElement) {
   let cuerpo: Node;
   if (paso === 0) {
     const porCuenta = Object.entries(res.ventas_por_cuenta ?? {}) as [string, number][];
-    const nombre = (id: string) => state.cat!.cuentas.find((c) => String(c.id) === id)?.nombre ?? "Sin cuenta";
+    const cuentaDe = (id: string) => state.cat!.cuentas.find((c) => String(c.id) === id);
+    const nombre = (id: string) => cuentaDe(id)?.nombre ?? "Sin cuenta";
     cuerpo = h("div", {},
       h("div", { class: "group" },
-        porCuenta.length ? porCuenta.filter(([, n]) => n).map(([id, n]) => h("div", { class: "row plain" }, h("div", { class: "txt" }, h("div", { class: "t" }, nombre(id))), h("div", { class: "v" }, pesos(n))))
+        porCuenta.length ? porCuenta.filter(([, n]) => n).map(([id, n]) => h("div", { class: "row" }, marca(cuentaDe(id)?.clave ?? "", 38), h("div", { class: "txt" }, h("div", { class: "t" }, nombre(id))), h("div", { class: "v" }, pesos(n))))
           : h("div", { class: "row plain" }, h("div", { class: "txt s" }, "No hay ventas registradas en este mes.")),
         h("div", { class: "result" }, "Ventas del mes", h("span", { class: "n num" }, pesos(res.ventas)))),
       h("p", { class: "foot" }, "Compáralo con los pagos del resumen financiero de Fresha. Si falta algo, regístralo antes de seguir."));
@@ -124,25 +125,28 @@ export async function vistaCierre(root: HTMLElement) {
 function cascada(v: any, editable: boolean, onChange?: () => void) {
   const c = v.cascada ?? { repartos: [] };
   let t: number | undefined;
-  const editar = (k: "reinversion" | "ahorro_empleada" | "abono_deuda", label: string, ico: string, col: string, hint: string) => {
-    const inp = inputPesos({ "aria-label": label }, manuales[k] || undefined);
+  const lin = (k: string, n: number, o: { total?: boolean; menos?: boolean; sub?: string } = {}) =>
+    h("div", { class: "lin" + (o.total ? " total" : "") }, h("span", {}, k, o.sub ? h("small", {}, o.sub) : ""), h("b", { class: "num" }, (o.menos && n ? "−" : "") + pesos(n ?? 0)));
+  const editar = (k: "reinversion" | "ahorro_empleada" | "abono_deuda", label: string, hint: string) => {
+    const inp = inputPesos({ "aria-label": label, placeholder: "Escribir" }, manuales[k] || undefined);
     inp.addEventListener("input", () => {
       manuales[k] = leerPesos(inp.value);
       clearTimeout(t);
       t = window.setTimeout(() => { foco = label; onChange?.(); }, 600);
     });
-    return h("div", { class: "row" }, tile(ico, col), h("div", { class: "txt" }, h("div", { class: "t" }, label), h("div", { class: "s" }, hint)), inp);
+    return h("label", { class: "lin edit" }, h("span", {}, label, h("small", {}, hint)), inp);
   };
-  const fija = (label: string, n: number, ico: string, col: string, sub = "") =>
-    h("div", { class: "row" }, tile(ico, col), h("div", { class: "txt" }, h("div", { class: "t" }, label), sub ? h("div", { class: "s" }, sub) : ""), h("div", { class: "v" }, pesos(n ?? 0)));
-  return h("div", { class: "group cascade" },
-    fija("Utilidad del mes", c.utilidad ?? v.resultado.utilidad, "scale", "butter"),
-    editable ? editar("abono_deuda", "Abono a deuda", "receipt", "peach", "Lo decides tú, antes del diezmo") : fija("Abono a deuda", c.abono_deuda, "receipt", "peach"),
-    fija("Diezmo", c.diezmo, "leaf", "mint", `${(v.diezmo_pct_bp / 100 || 10).toLocaleString("es-CO")} % después de deuda y ahorro`),
-    editable ? editar("reinversion", "Reinversión", "arrowUp", "sky", "Lo decides tú") : fija("Reinversión", c.reinversion, "arrowUp", "sky"),
-    editable ? editar("ahorro_empleada", "Ahorro empleada", "user", "butter", "Seguridad social y liquidación") : fija("Ahorro empleada", c.ahorro_empleada, "user", "butter"),
-    fija("Saldo a distribuir", c.saldo_a_repartir, "pocket", "lav"),
-    (c.repartos ?? []).map((r: any) => fija(`Utilidades ${r.socia.nombre}`, r.monto, "heart", "rose", r.socia.pct_bp ? pct(r.socia.pct_bp) : "Porcentaje sin configurar")));
+  const reps: any[] = c.repartos ?? [];
+  return h("div", { class: "tarj reporte cascade" },
+    h("div", { class: "cab" }, h("img", { class: "logo", src: "/logo.svg", alt: "Anaia Spa" }), h("span", {}, `Reporte de ${nombreMes(v.mes).split(" ")[0].toLowerCase()}`)),
+    lin("Utilidad del mes", c.utilidad ?? v.resultado.utilidad),
+    editable ? editar("abono_deuda", "Abono a deuda", "Lo decides tú, antes del diezmo") : lin("Abono a deuda", c.abono_deuda, { menos: true }),
+    lin(`Diezmo ${(v.diezmo_pct_bp / 100 || 10).toLocaleString("es-CO")} %`, c.diezmo, { menos: true, sub: "Después de deuda y ahorro" }),
+    editable ? editar("reinversion", "Reinversión", "Lo decides tú") : lin("Reinversión", c.reinversion, { menos: true }),
+    editable ? editar("ahorro_empleada", "Ahorro empleada", "Seguridad social y liquidación") : lin("Ahorro empleada", c.ahorro_empleada, { menos: true }),
+    lin("Saldo a repartir", c.saldo_a_repartir, { total: true }),
+    h("div", { class: "socias" }, reps.map((r: any) => h("div", { class: "socia" },
+      h("span", {}, `${r.socia.nombre}${r.socia.pct_bp ? " · " + pct(r.socia.pct_bp) : ""}`), h("b", { class: "num" }, pesos(r.monto))))));
 }
 
 // ---------- Imagen del reparto ----------
@@ -184,8 +188,7 @@ const cargarLogo = () => (logo ??= new Promise((ok) => { const i = new Image(); 
 
 async function dibujar(cv: HTMLCanvasElement, v: any, disponible: boolean) {
   await Promise.all([
-    document.fonts.load('500 84px "Cormorant Garamond"'), document.fonts.load('600 30px Manrope'),
-    document.fonts.load('400 40px Marcellus'),
+    document.fonts.load('700 84px Inter'), document.fonts.load('500 30px Inter'),
   ]).catch(() => {});
   const img = await cargarLogo();
   // Se dibuja en un lienzo alto y al final se recorta a la altura del contenido.
@@ -196,24 +199,24 @@ async function dibujar(cv: HTMLCanvasElement, v: any, disponible: boolean) {
   const c = v.cascada ?? { repartos: [] };
   const r = v.resultado;
   const gastos = r.gastos + (v.cerrado ? 0 : v.por_pagar ?? 0);
-  const ink = "#1C1A18", ink2 = "#56504B", gold = "#A98A55", line = "rgba(169,138,85,.35)";
+  const ink = "#1C1917", ink2 = "#57534E", gold = "#B07A2C", line = "rgba(176,122,44,.35)";
 
-  x.fillStyle = "#F6F2EA"; x.fillRect(0, 0, W, borrador.height);
+  x.fillStyle = "#F6F5F2"; x.fillRect(0, 0, W, borrador.height);
 
   let y = 120;
   if (img) { const h0 = 86, w0 = img.width * (h0 / img.height); x.drawImage(img, (W - w0) / 2, y - 40, w0, h0); y += 86; }
-  x.textAlign = "center"; x.fillStyle = gold; x.font = '600 28px Manrope';
+  x.textAlign = "center"; x.fillStyle = gold; x.font = '600 28px Inter';
   x.fillText("Control de utilidades", W / 2, y + 10);
-  x.fillStyle = ink; x.font = '500 84px "Cormorant Garamond"';
+  x.fillStyle = ink; x.font = '700 84px Inter';
   const mes = nombreMes(v.mes);
   x.fillText(mes.charAt(0).toUpperCase() + mes.slice(1), W / 2, y + 100);
   y += 160;
 
   const fila = (k: string, val: string, opts: { fuerte?: boolean; sub?: string; color?: string } = {}) => {
-    x.textAlign = "left"; x.fillStyle = opts.fuerte ? ink : ink2; x.font = `${opts.fuerte ? 700 : 500} 31px Manrope`;
+    x.textAlign = "left"; x.fillStyle = opts.fuerte ? ink : ink2; x.font = `${opts.fuerte ? 700 : 500} 31px Inter`;
     x.fillText(k, M, y);
-    if (opts.sub) { x.fillStyle = "#7A736D"; x.font = "500 23px Manrope"; x.fillText(opts.sub, M, y + 32); }
-    x.textAlign = "right"; x.fillStyle = opts.color ?? ink; x.font = `400 ${opts.fuerte ? 40 : 34}px Marcellus`;
+    if (opts.sub) { x.fillStyle = "#7A736D"; x.font = "500 23px Inter"; x.fillText(opts.sub, M, y + 32); }
+    x.textAlign = "right"; x.fillStyle = opts.color ?? ink; x.font = `${opts.fuerte ? 700 : 500} ${opts.fuerte ? 40 : 34}px Inter`;
     x.fillText(val, W - M, y + 2);
     y += opts.sub ? 74 : 58;
   };
@@ -236,13 +239,13 @@ async function dibujar(cv: HTMLCanvasElement, v: any, disponible: boolean) {
   const gap = 28, cw = (W - 2 * M - gap) / Math.max(1, reps.length), ch = disponible ? 250 : 200;
   reps.forEach((rp, i) => {
     const cx = M + i * (cw + gap);
-    x.fillStyle = "#F1D3DB"; redondo(x, cx, y, cw, ch, 28); x.fill();
-    x.textAlign = "left"; x.fillStyle = "#8C4258"; x.font = "700 30px Manrope"; x.fillText(rp.socia.nombre, cx + 30, y + 56);
-    x.font = "500 24px Manrope"; x.fillText(rp.socia.pct_bp ? pct(rp.socia.pct_bp) : "", cx + 30, y + 92);
-    x.fillStyle = ink; x.font = "400 50px Marcellus"; x.fillText(pesos(rp.monto), cx + 30, y + 160);
+    x.fillStyle = "#1C1917"; redondo(x, cx, y, cw, ch, 28); x.fill();
+    x.textAlign = "left"; x.fillStyle = "#E2BB7A"; x.font = "700 30px Inter"; x.fillText(rp.socia.nombre, cx + 30, y + 56);
+    x.fillStyle = "#A8A29E"; x.font = "500 24px Inter"; x.fillText(rp.socia.pct_bp ? pct(rp.socia.pct_bp) : "", cx + 30, y + 92);
+    x.fillStyle = "#F4F2EE"; x.font = "700 50px Inter"; x.fillText(pesos(rp.monto), cx + 30, y + 160);
     if (disponible) {
       const b = state.cat!.bolsillos.find((bb) => bb.socio_id === rp.socia.id);
-      if (b) { x.fillStyle = "#8C4258"; x.font = "500 23px Manrope"; x.fillText(`Disponible hoy: ${pesos(b.saldo)}`, cx + 30, y + 210); }
+      if (b) { x.fillStyle = "#A8A29E"; x.font = "500 23px Inter"; x.fillText(`Disponible hoy: ${pesos(b.saldo)}`, cx + 30, y + 210); }
     }
   });
   y += ch + 24;
@@ -252,7 +255,7 @@ async function dibujar(cv: HTMLCanvasElement, v: any, disponible: boolean) {
   const z = cv.getContext("2d")!;
   z.drawImage(borrador, 0, 0, W, H, 0, 0, W, H);
   z.strokeStyle = line; z.lineWidth = 2; z.strokeRect(36, 36, W - 72, H - 72); // marco fino dorado
-  z.textAlign = "center"; z.fillStyle = "#7A736D"; z.font = "500 22px Manrope";
+  z.textAlign = "center"; z.fillStyle = "#7A736D"; z.font = "500 22px Inter";
   const hoy = new Date().toLocaleDateString("es-CO", { day: "numeric", month: "long", year: "numeric" });
   z.fillText(v.cerrado ? `Anaia Spa, cierre del ${new Date(v.cerrado_en).toLocaleDateString("es-CO", { day: "numeric", month: "long" })}` : `Anaia Spa, vista previa del ${hoy}`, W / 2, H - 66);
 }
