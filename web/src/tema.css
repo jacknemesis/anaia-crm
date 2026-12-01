@@ -1,0 +1,174 @@
+/* =====================================================================
+   Tema Anaia (tercera pasada). Sale de la marca real: el portafolio y el
+   brochure de anaiaspa.com. Crema cálido, tinta de espresso, latón
+   cepillado (el arco de agua de la sala), Cormorant Garamond para los
+   títulos, Manrope para todo lo que se toca y Marcellus para las cifras
+   grandes, como los precios del portafolio. Todo cuelga de estas
+   variables para poder cambiar de dirección sin tocar el resto.
+   ===================================================================== */
+:root {
+  /* Dirección elegida: "Piedra y agua". Cinco colores: piedra, tinta, agua profunda, niebla y bronce. */
+  --papel: #F1F0EC; --superficie: #FFFFFF; --tinta: #1F2A2C; --tinta-2: #46575A; --muted: #7B898B;
+  --acento: #2F5F63; --acento-2: #234B4F; --acento-texto: #234B4F; --arena: #A98A55; --bronce: #A98A55;
+  --filete: rgba(47,95,99,.2); --suave: #E3ECEA; --suave-2: #F7F9F8;
+  --verde: #2F6B52; --rojo: #A8432F;
+  --ui: Manrope, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --display: "Cormorant Garamond", Georgia, serif;
+  --cifras: "Cormorant Garamond", Georgia, serif;
+  --r: 22px; --r-btn: 16px;
+  --sombra-t: 0 0 0 1px rgba(31,42,44,.06), 0 1px 2px rgba(31,42,44,.05), 0 14px 26px -20px rgba(31,42,44,.35);
+
+  /* variables de las capas anteriores, apuntadas al tema */
+  --paper: var(--papel); --panel: var(--superficie); --ink: var(--tinta); --ink-2: var(--tinta-2);
+  --gold: var(--acento); --gold-dark: var(--acento-texto); --gold-light: var(--arena); --gold-line: var(--filete);
+  --font: var(--ui); --good: var(--verde); --bad: var(--rojo); --well: var(--suave-2); --chip: rgba(47,70,74,.07);
+  --oro-a: color-mix(in srgb, var(--acento) 88%, #fff); --oro-b: var(--acento-2); --oro-base: color-mix(in srgb, var(--acento-2) 70%, #000);
+  --oro-suave: var(--suave); --oro-texto: var(--acento-texto); --marfil: var(--suave-2);
+  --sombra-1: var(--sombra-t);
+}
+body { font-family: var(--ui); background: var(--papel); color: var(--tinta); }
+button, input, select, textarea { font-family: inherit; }
+:focus-visible { outline: 2px solid var(--acento); outline-offset: 2px; }
+button, a, summary { -webkit-tap-highlight-color: transparent; }
+
+/* Títulos con la letra del portafolio */
+.head h1, .login h1, .sheet .bar-h h2 { font-family: var(--display); font-weight: 500; letter-spacing: -.01em; }
+.head h1 { font-size: clamp(40px, 11vw, 48px); line-height: .98; }
+.sheet .bar-h h2 { font-size: 28px; }
+.login h1 { font-size: 36px; }
+.head .sub { font-size: 13px; font-weight: 500; color: var(--muted); letter-spacing: .01em; }
+h2.sec { font-family: var(--display); font-weight: 500; font-size: 25px; letter-spacing: -.005em; margin: 30px 2px 12px; }
+h2.sec small { font-family: var(--ui); font-size: 12.5px; font-weight: 500; color: var(--muted); }
+h2.sec .ver { color: var(--acento-texto); font-family: var(--ui); }
+.foot { color: var(--muted); }
+
+/* Hilo dorado bajo el logo, como el de la portada del portafolio */
+.mtop { flex-direction: column; align-items: center; gap: 6px; padding-bottom: 2px; }
+.mtop::after { content: ""; width: 1px; height: 20px; background: linear-gradient(var(--bronce), transparent); }
+.mtop img { width: 76px; }
+
+/* Superficies: blanco con filete cálido y sombra en dos capas */
+.group, .cat, .metric, .plegable, .burb, .c-tira, .reporte, .cat-fila { border-radius: var(--r); }
+.group, .plegable, .burb, .c-tira { background: var(--superficie); box-shadow: var(--sombra-t); }
+.reporte { background: var(--superficie); box-shadow: var(--sombra-t), 0 28px 40px -30px rgba(31,42,44,.3); }
+.reporte::before { background: linear-gradient(90deg, transparent, var(--bronce), transparent); }
+.row + .row::before, .r-cuenta + .r-cuenta::before, .r-quien + .r-quien::before, .cat-fila + .cat-fila::before, .lin, .alert + .alert::before { border-color: rgba(47,70,74,.1); }
+.lin { box-shadow: inset 0 1px 0 rgba(47,70,74,.1); }
+.lin.total { box-shadow: inset 0 1px 0 var(--filete); }
+.lin.total span, .lin.total b { font-family: var(--cifras); font-weight: 600; font-variant-numeric: lining-nums tabular-nums; font-size: 21px; }
+.lin.edit input { background: var(--suave-2); color: var(--acento-texto); box-shadow: inset 0 0 0 1px var(--filete); }
+.lin.edit input::placeholder { color: var(--acento); }
+
+/* La cifra protagonista: tarjeta clara con la foto del spa entrando por la derecha */
+.oscura { background: var(--superficie); color: var(--tinta); border-radius: 24px; padding: 22px 20px 18px; isolation: isolate;
+  box-shadow: 0 0 0 1px var(--filete), inset 0 1px 0 #fff, 0 2px 6px -2px rgba(31,42,44,.1), 0 30px 44px -28px rgba(31,42,44,.5); animation: rise .6s cubic-bezier(.2,.8,.2,1) both; }
+.oscura::before { left: 20px; right: 20px; background: linear-gradient(90deg, transparent, var(--bronce) 35%, #CDB98F 65%, transparent); }
+.oscura::after { content: ""; position: absolute; z-index: -1; top: 0; right: 0; bottom: 0; left: auto; width: 86%; height: auto;
+  background: var(--foto-arco) 45% 35% / cover; filter: saturate(.8) sepia(.18) brightness(1.04); opacity: .9;
+  -webkit-mask-image: radial-gradient(105% 100% at 100% 0%, #000 22%, rgba(0,0,0,.62) 52%, transparent 88%); mask-image: radial-gradient(105% 100% at 100% 0%, #000 22%, rgba(0,0,0,.62) 52%, transparent 88%); }
+.plata-total::after { background-image: var(--foto-piedras); background-position: 60% 30%; }
+.oscura > * { position: relative; z-index: 1; }
+.oscura .et { color: var(--tinta-2); font-weight: 500; }
+.oscura .grande { font-family: var(--cifras); font-weight: 600; font-variant-numeric: lining-nums tabular-nums; font-size: clamp(44px, 13vw, 56px); line-height: 1; letter-spacing: -.01em; color: var(--tinta); margin: 8px 0 4px; }
+.oscura .grande.neg { color: var(--rojo); }
+.oscura .flujo .entra { background: rgba(70,87,90,.22); }
+.oscura .flujo .sale { background: linear-gradient(90deg, var(--acento), #5E9094); }
+.oscura .tres { border-top-color: var(--filete); }
+.oscura .tres > div + div { border-left-color: var(--filete); }
+.oscura .tres span { color: var(--muted); }
+.oscura .tres b { color: var(--tinta); font-weight: 700; }
+.barra-total i { box-shadow: inset 0 0 0 1px rgba(44,36,32,.1); }
+.estado { color: var(--verde); }
+.estado i { background: var(--verde); box-shadow: 0 0 0 3px rgba(47,107,82,.18); }
+.estado.mal { color: var(--rojo); } .estado.mal i { background: var(--rojo); box-shadow: 0 0 0 3px rgba(168,67,47,.18); }
+@keyframes rise { from { opacity: 0; transform: translateY(8px); } }
+
+/* Íconos con presencia: baldosa crema, filete de latón, trazo fino */
+.ico, .ico.noche, .ico.peach, .ico.sky, .ico.lav { background: linear-gradient(165deg, #fff 0%, var(--suave) 100%); color: var(--acento-texto); border-radius: 14px;
+  box-shadow: inset 0 1px 0 #fff, 0 0 0 1px var(--filete), 0 8px 14px -9px rgba(31,42,44,.5); }
+.ico svg { stroke-width: 1.5; }
+.ico.butter { background: linear-gradient(165deg, #FBF6EC, #EADCC3); color: #7A5E2E; box-shadow: inset 0 1px 0 #fff, 0 0 0 1px var(--filete), 0 8px 14px -9px rgba(31,42,44,.5); }
+.ico.mint { background: linear-gradient(165deg, #F4F9F6, #D9EBE1); color: var(--verde); box-shadow: inset 0 1px 0 #fff, 0 0 0 1px rgba(47,107,82,.22), 0 8px 14px -9px rgba(47,107,82,.5); }
+.ico.rose { background: linear-gradient(165deg, #FFF6F3, #F5DDD6); color: var(--rojo); box-shadow: inset 0 1px 0 #fff, 0 0 0 1px rgba(168,67,47,.2), 0 8px 14px -9px rgba(168,67,47,.5); }
+.cat-fila .ico { width: 44px; height: 44px; border-radius: 15px; }
+.cat-fila .ico svg { width: 22px; height: 22px; }
+.cat-fila .barra i { background: linear-gradient(90deg, var(--acento), #5E9094); }
+.cat-fila .v { font-family: var(--ui); font-weight: 700; font-size: 15px; letter-spacing: -.01em; }
+.cat-fila.vacia .v { font-family: var(--ui); }
+.avatar, .av { background: linear-gradient(165deg, #fff, var(--suave)); color: var(--acento-texto); box-shadow: inset 0 1px 0 #fff, 0 0 0 1px var(--filete); }
+.av.oro { background: var(--suave); } .av.sal { background: #DDEBE3; color: var(--verde); } .av.ro { background: #F3E0DA; color: var(--rojo); }
+.marca { box-shadow: 0 0 0 1px rgba(44,36,32,.08), 0 8px 14px -8px rgba(31,42,44,.55); }
+
+/* Botones: rectángulo firme, peso 700, el principal en latón con base más oscura */
+.pill, .btn2 { font-family: var(--ui); font-weight: 700; font-size: 14.5px; letter-spacing: .01em; border-radius: var(--r-btn); background: var(--superficie); color: var(--tinta);
+  box-shadow: 0 0 0 1px var(--filete), 0 1px 2px rgba(31,42,44,.05); transition: background .15s, box-shadow .15s, transform .1s; }
+.pill:hover, .btn2:hover { box-shadow: 0 0 0 1px var(--acento), 0 1px 2px rgba(31,42,44,.06); }
+.pill:active, .btn2:active { transform: translateY(1px) scale(.995); }
+.pill.primary, .pill.dark, .btn2.negro { color: #fff; background: linear-gradient(165deg, var(--oro-a), var(--oro-b));
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.3), inset 0 -3px 0 var(--oro-base), 0 16px 24px -14px rgba(20,45,48,.75); }
+.pill.primary:hover, .pill.dark:hover { background: linear-gradient(165deg, var(--acento), var(--acento-2)); }
+.pill.primary:active, .pill.dark:active, .btn2.negro:active { box-shadow: inset 0 1px 0 rgba(255,255,255,.2), inset 0 -1px 0 var(--oro-base), 0 6px 12px -8px rgba(20,45,48,.7); }
+.pill.primary svg, .btn2.negro svg { color: #fff; }
+.pildora, .pildora.clara { background: var(--superficie); color: var(--tinta); box-shadow: 0 0 0 1px var(--filete), 0 1px 2px rgba(31,42,44,.05); font-weight: 700; }
+.pildora svg { color: var(--acento-texto); }
+.link-sutil { color: var(--tinta-2); text-decoration-color: var(--acento); }
+
+/* Lo seleccionado: arena suave, texto e ícono oscuros, hilo de latón abajo */
+.filtros button, .opcion, .c6, .seg2 a, .seg2 button, .seg button { font-family: var(--ui); transition: background .15s, box-shadow .15s, color .15s; }
+.filtros button, .opcion, .c6 { background: var(--superficie); box-shadow: 0 0 0 1px rgba(47,70,74,.16); color: var(--tinta-2); }
+.filtros button[aria-pressed="true"], .seg button[aria-pressed="true"], .opcion[aria-pressed="true"], .c6[aria-pressed="true"],
+.seg2 [aria-current="page"], .seg2 [aria-pressed="true"] { background: var(--suave); color: var(--tinta); box-shadow: inset 0 0 0 1px var(--filete), inset 0 -2px 0 var(--acento); }
+.c6 svg { color: var(--acento-texto); } .c6[aria-pressed="true"] svg { color: var(--acento-2); }
+.seg2 { background: rgba(47,70,74,.07); }
+.month { background: var(--superficie); box-shadow: 0 0 0 1px var(--filete); }
+
+/* Barra inferior */
+.tabbar { background: rgba(255,255,255,.92); border-radius: 28px; box-shadow: 0 0 0 1px var(--filete), inset 0 1px 0 #fff, 0 22px 36px -16px rgba(31,42,44,.4); }
+.tabbar button { font-family: var(--ui); font-size: 10.5px; font-weight: 600; color: var(--muted); transition: background .15s, color .15s; }
+.tabbar button[aria-current="page"] { background: var(--suave); color: var(--tinta); box-shadow: inset 0 -2px 0 var(--acento); }
+.tabbar button[aria-current="page"] svg { color: var(--acento-2); }
+.tabbar .add, .tabbar .add[aria-current] { color: #fff; background: linear-gradient(165deg, var(--oro-a), var(--oro-b));
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.35), inset 0 -3px 0 var(--oro-base), 0 0 0 4px var(--papel), 0 16px 24px -10px rgba(20,45,48,.7); transition: transform .12s; }
+.tabbar .add:active { transform: scale(.96); }
+
+/* Avisos, chat y detalles */
+.aviso-banda { background: #FBF6EC; color: var(--tinta); box-shadow: inset 0 0 0 1px var(--filete); }
+.aviso-banda b { background: var(--bronce); }
+.burb .tag { background: var(--suave); color: var(--tinta); }
+.burb .foto { background: var(--suave-2); }
+.dia-t span { background: rgba(47,70,74,.09); color: var(--tinta-2); }
+.socia { background: linear-gradient(165deg, #fff, var(--suave-2)); box-shadow: inset 0 0 0 1px var(--filete); }
+.socia span { color: var(--tinta-2); }
+.socia b { font-family: var(--cifras); font-weight: 600; font-variant-numeric: lining-nums tabular-nums; font-size: 25px; letter-spacing: 0; color: var(--tinta); }
+.result .n, .amount input, .registro .valor input, .detalle-top .grande-n { font-family: var(--cifras); font-weight: 600; font-variant-numeric: lining-nums tabular-nums; letter-spacing: -.01em; }
+.lock { background: var(--suave); color: var(--acento-2); }
+.plegable > summary b { font-weight: 700; font-size: 15px; }
+
+/* Registrar: el visor es una cámara, por eso sigue oscuro (espresso, no negro) */
+.visor { background: radial-gradient(120% 80% at 50% 25%, #35494C, #1B2A2C); box-shadow: inset 0 1px 0 rgba(255,255,255,.1), 0 24px 36px -24px rgba(31,42,44,.7); }
+.visor .linea { background: linear-gradient(90deg, transparent, #CDB98F, transparent); box-shadow: 0 0 14px 2px rgba(205,185,143,.55); }
+.visor .recibo .cab { background: linear-gradient(90deg, #CDB98F, var(--bronce)); }
+.leido-banda, .comprobante.lista { background: var(--superficie); }
+.registro .paso input, .paso input { box-shadow: 0 0 0 1px var(--filete); }
+.paso input:focus-visible { outline-color: var(--acento); }
+
+/* Hojas, avisos flotantes, entrada */
+.scrim { background: rgba(44,36,32,.32); }
+.sheet { background: var(--papel); border-radius: 28px 28px 0 0; }
+.toast { background: var(--superficie); color: var(--tinta); box-shadow: 0 0 0 1px var(--filete), 0 18px 32px rgba(31,42,44,.25); }
+.person, .pad button { background: var(--superficie); box-shadow: var(--sombra-t); }
+.login .rule { background: linear-gradient(var(--bronce), transparent); }
+.toggle:checked, .field input.toggle:checked { background: var(--acento); }
+.row:active, button.row:active { background: var(--suave-2); }
+@media (prefers-reduced-motion: reduce) { .oscura { animation: none; } }
+
+/* Mes anterior / siguiente: dos botones separados, táctiles */
+.month { background: none; box-shadow: none; gap: 8px; padding: 0; }
+.month button { width: 46px; height: 46px; border-radius: 14px; background: var(--superficie); box-shadow: 0 0 0 1px rgba(31,42,44,.08), 0 1px 2px rgba(31,42,44,.05); transition: background .15s, transform .1s; }
+.month button:hover:not(:disabled) { background: var(--suave); }
+.month button:active:not(:disabled) { transform: scale(.96); }
+.mtop { padding-top: calc(6px + env(safe-area-inset-top, 0px)); }
+.head { margin-top: 2px; }
+.pasos-reg i.on, .dots i.on { background: var(--acento); border-color: var(--acento); }
+.pasos-reg i { width: 28px; }
+.amount input { font-size: clamp(32px, 9.5vw, 42px); }

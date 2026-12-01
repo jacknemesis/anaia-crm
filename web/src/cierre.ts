@@ -167,7 +167,7 @@ function imagenReparto(v: any, previa = false) {
   const bajar = h("button", { class: "pill", type: "button", onclick: async () => descargar(await archivo()) }, icon("download"), "Descargar");
   pintar();
   return h("section", { class: "reparto-img" },
-    h("h2", { class: "sec" }, previa ? "Así queda la imagen para Julieth" : "Imagen para el grupo de Utilidades", previa ? h("small", {}, "Vista previa") : ""),
+    h("h2", { class: "sec" }, previa ? "Imagen para Julieth" : "Imagen para el grupo de Utilidades", previa ? h("small", {}, "Vista previa") : ""),
     h("div", { class: "marco" }, lienzo),
     h("div", { class: "group", style: "margin-top:12px" }, h("div", { class: "field" }, h("label", { for: "img-disp" }, "Mostrar lo disponible"), toggle)),
     previa ? h("p", { class: "foot" }, "Al cerrar, la imagen queda con los valores finales.") : h("div", { class: "acciones-img" }, compartir, bajar));
@@ -184,7 +184,7 @@ const cargarLogo = () => (logo ??= new Promise((ok) => { const i = new Image(); 
 
 async function dibujar(cv: HTMLCanvasElement, v: any, disponible: boolean) {
   await Promise.all([
-    document.fonts.load('700 84px Inter'), document.fonts.load('500 30px Inter'),
+    document.fonts.load('600 84px "Cormorant Garamond"'), document.fonts.load('500 30px Manrope'), document.fonts.load('700 30px Manrope'),
   ]).catch(() => {});
   const img = await cargarLogo();
   // Se dibuja en un lienzo alto y al final se recorta a la altura del contenido.
@@ -195,24 +195,24 @@ async function dibujar(cv: HTMLCanvasElement, v: any, disponible: boolean) {
   const c = v.cascada ?? { repartos: [] };
   const r = v.resultado;
   const gastos = r.gastos + (v.cerrado ? 0 : v.por_pagar ?? 0);
-  const ink = "#1C1917", ink2 = "#57534E", gold = "#B07A2C", line = "rgba(176,122,44,.35)";
+  const ink = "#1F2A2C", ink2 = "#46575A", gold = "#A98A55", line = "rgba(169,138,85,.4)";
 
-  x.fillStyle = "#F6F5F2"; x.fillRect(0, 0, W, borrador.height);
+  x.fillStyle = "#F1F0EC"; x.fillRect(0, 0, W, borrador.height);
 
   let y = 120;
   if (img) { const h0 = 86, w0 = img.width * (h0 / img.height); x.drawImage(img, (W - w0) / 2, y - 40, w0, h0); y += 86; }
-  x.textAlign = "center"; x.fillStyle = gold; x.font = '600 28px Inter';
+  x.textAlign = "center"; x.fillStyle = gold; x.font = '600 28px Manrope';
   x.fillText("Control de utilidades", W / 2, y + 10);
-  x.fillStyle = ink; x.font = '700 84px Inter';
+  x.fillStyle = ink; x.font = '600 84px "Cormorant Garamond"';
   const mes = nombreMes(v.mes);
   x.fillText(mes.charAt(0).toUpperCase() + mes.slice(1), W / 2, y + 100);
   y += 160;
 
   const fila = (k: string, val: string, opts: { fuerte?: boolean; sub?: string; color?: string } = {}) => {
-    x.textAlign = "left"; x.fillStyle = opts.fuerte ? ink : ink2; x.font = `${opts.fuerte ? 700 : 500} 31px Inter`;
+    x.textAlign = "left"; x.fillStyle = opts.fuerte ? ink : ink2; x.font = `${opts.fuerte ? 700 : 500} 31px Manrope`;
     x.fillText(k, M, y);
-    if (opts.sub) { x.fillStyle = "#7A736D"; x.font = "500 23px Inter"; x.fillText(opts.sub, M, y + 32); }
-    x.textAlign = "right"; x.fillStyle = opts.color ?? ink; x.font = `${opts.fuerte ? 700 : 500} ${opts.fuerte ? 40 : 34}px Inter`;
+    if (opts.sub) { x.fillStyle = "#7A736D"; x.font = "500 23px Manrope"; x.fillText(opts.sub, M, y + 32); }
+    x.textAlign = "right"; x.fillStyle = opts.color ?? ink; x.font = `${opts.fuerte ? 700 : 500} ${opts.fuerte ? 40 : 34}px Manrope`;
     x.fillText(val, W - M, y + 2);
     y += opts.sub ? 74 : 58;
   };
@@ -235,13 +235,13 @@ async function dibujar(cv: HTMLCanvasElement, v: any, disponible: boolean) {
   const gap = 28, cw = (W - 2 * M - gap) / Math.max(1, reps.length), ch = disponible ? 250 : 200;
   reps.forEach((rp, i) => {
     const cx = M + i * (cw + gap);
-    x.fillStyle = "#FBF4E3"; redondo(x, cx, y, cw, ch, 28); x.fill(); x.strokeStyle = "rgba(176,122,44,.45)"; x.lineWidth = 2; x.stroke();
-    x.textAlign = "left"; x.fillStyle = "#8A5F22"; x.font = "700 30px Inter"; x.fillText(rp.socia.nombre, cx + 30, y + 56);
-    x.fillStyle = "#7A736D"; x.font = "500 24px Inter"; x.fillText(rp.socia.pct_bp ? pct(rp.socia.pct_bp) : "", cx + 30, y + 92);
-    x.fillStyle = ink; x.font = "700 50px Inter"; x.fillText(pesos(rp.monto), cx + 30, y + 160);
+    x.fillStyle = "#FFFFFF"; redondo(x, cx, y, cw, ch, 28); x.fill(); x.strokeStyle = "rgba(47,95,99,.35)"; x.lineWidth = 2; x.stroke();
+    x.textAlign = "left"; x.fillStyle = "#2F5F63"; x.font = "700 30px Manrope"; x.fillText(rp.socia.nombre, cx + 30, y + 56);
+    x.fillStyle = "#7A736D"; x.font = "500 24px Manrope"; x.fillText(rp.socia.pct_bp ? pct(rp.socia.pct_bp) : "", cx + 30, y + 92);
+    x.fillStyle = ink; x.font = "700 50px Manrope"; x.fillText(pesos(rp.monto), cx + 30, y + 160);
     if (disponible) {
       const b = state.cat!.bolsillos.find((bb) => bb.socio_id === rp.socia.id);
-      if (b) { x.fillStyle = "#7A736D"; x.font = "500 23px Inter"; x.fillText(`Disponible hoy: ${pesos(b.saldo)}`, cx + 30, y + 210); }
+      if (b) { x.fillStyle = "#7A736D"; x.font = "500 23px Manrope"; x.fillText(`Disponible hoy: ${pesos(b.saldo)}`, cx + 30, y + 210); }
     }
   });
   y += ch + 24;
@@ -251,7 +251,7 @@ async function dibujar(cv: HTMLCanvasElement, v: any, disponible: boolean) {
   const z = cv.getContext("2d")!;
   z.drawImage(borrador, 0, 0, W, H, 0, 0, W, H);
   z.strokeStyle = line; z.lineWidth = 2; z.strokeRect(36, 36, W - 72, H - 72); // marco fino dorado
-  z.textAlign = "center"; z.fillStyle = "#7A736D"; z.font = "500 22px Inter";
+  z.textAlign = "center"; z.fillStyle = "#7A736D"; z.font = "500 22px Manrope";
   const hoy = new Date().toLocaleDateString("es-CO", { day: "numeric", month: "long", year: "numeric" });
   z.fillText(v.cerrado ? `Anaia Spa, cierre del ${new Date(v.cerrado_en).toLocaleDateString("es-CO", { day: "numeric", month: "long" })}` : `Anaia Spa, vista previa del ${hoy}`, W / 2, H - 66);
 }

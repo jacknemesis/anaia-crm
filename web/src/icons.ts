@@ -74,17 +74,17 @@ export const estiloTipo: Record<string, [string, string, string]> = {
 // un cuadrado con volumen, su tono y una figura que cuenta qué es.
 interface Sello { a: string; b: string; glifo: string; ink: string; sigla: string }
 const SELLOS: Record<string, Sello> = {
-  bancolombia: { a: "#EFD27A", b: "#C9972B", ink: "#2A1F08", sigla: "Bancolombia",
+  bancolombia: { a: "#DEC594", b: "#B08F5E", ink: "#2A2014", sigla: "Bancolombia",
     glifo: '<path d="M13 10.5h8.2a4.3 4.3 0 0 1 0 8.6H13zM13 19.1h9.2a4.7 4.7 0 0 1 0 9.4H13z" fill="none" stroke="currentColor" stroke-width="3" stroke-linejoin="round"/><circle cx="28.6" cy="11.4" r="1.9" fill="currentColor"/>' },
-  bold: { a: "#3A3531", b: "#12100F", ink: "#F3E3BF", sigla: "Bold",
-    glifo: '<path d="M14 9v22" stroke="currentColor" stroke-width="3.6" stroke-linecap="round"/><circle cx="21.6" cy="23.2" r="6.2" fill="none" stroke="currentColor" stroke-width="3.6"/><circle cx="29.8" cy="11" r="1.9" fill="#E2BB7A"/>' },
-  bold_datafono: { a: "#6A7580", b: "#38414A", ink: "#F4F2EE", sigla: "Datáfono",
-    glifo: '<rect x="11.5" y="8" width="17" height="24" rx="3.6" fill="none" stroke="currentColor" stroke-width="2.6"/><rect x="14.8" y="11.4" width="10.4" height="5.6" rx="1.4" fill="#E2BB7A"/><path d="M15.2 22h.01M20 22h.01M24.8 22h.01M15.2 26.6h.01M20 26.6h.01M24.8 26.6h.01" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"/>' },
-  caja: { a: "#EADBBD", b: "#C9B087", ink: "#4A3510", sigla: "Caja del spa",
+  bold: { a: "#54463C", b: "#2F2621", ink: "#F1E4CF", sigla: "Bold",
+    glifo: '<path d="M14 9v22" stroke="currentColor" stroke-width="3.6" stroke-linecap="round"/><circle cx="21.6" cy="23.2" r="6.2" fill="none" stroke="currentColor" stroke-width="3.6"/><circle cx="29.8" cy="11" r="1.9" fill="#EBD9B8"/>' },
+  bold_datafono: { a: "#9A938B", b: "#6E6862", ink: "#FBF8F3", sigla: "Datáfono",
+    glifo: '<rect x="11.5" y="8" width="17" height="24" rx="3.6" fill="none" stroke="currentColor" stroke-width="2.6"/><rect x="14.8" y="11.4" width="10.4" height="5.6" rx="1.4" fill="#EBD9B8"/><path d="M15.2 22h.01M20 22h.01M24.8 22h.01M15.2 26.6h.01M20 26.6h.01M24.8 26.6h.01" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"/>' },
+  caja: { a: "#EBDFCB", b: "#CDB895", ink: "#4A3A22", sigla: "Caja del spa",
     glifo: '<rect x="7.5" y="12" width="25" height="16" rx="3.4" fill="none" stroke="currentColor" stroke-width="2.6"/><circle cx="20" cy="20" r="3.6" fill="none" stroke="currentColor" stroke-width="2.6"/><path d="M11.8 16.2v.01M28.2 23.8v.01" stroke="currentColor" stroke-width="2.8" stroke-linecap="round"/>' },
-  caja_mayor: { a: "#A97530", b: "#6B4417", ink: "#FBEBC8", sigla: "Caja mayor",
+  caja_mayor: { a: "#9C7E59", b: "#6F563A", ink: "#F7ECDA", sigla: "Caja mayor",
     glifo: '<rect x="8.5" y="9" width="23" height="22" rx="3.4" fill="none" stroke="currentColor" stroke-width="2.6"/><circle cx="20" cy="20" r="5" fill="none" stroke="currentColor" stroke-width="2.4"/><path d="M20 20l3-3" stroke="#E2BB7A" stroke-width="2.4" stroke-linecap="round"/><path d="M13 31v2.4M27 31v2.4" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"/>' },
-  caja_social: { a: "#CBD6D2", b: "#93A7A1", ink: "#1F3D38", sigla: "Caja Social",
+  caja_social: { a: "#CFD6D3", b: "#9DABA7", ink: "#24413D", sigla: "Caja Social",
     glifo: '<rect x="10.5" y="18" width="19" height="14" rx="3.4" fill="none" stroke="currentColor" stroke-width="2.6"/><path d="M14.6 18v-4.2a5.4 5.4 0 0 1 10.8 0V18" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"/><circle cx="20" cy="25" r="1.8" fill="currentColor"/>' },
 };
 let marcaN = 0;
@@ -131,6 +131,6 @@ export const iconoCategoria: Record<string, string> = {
 
 /** Tono de cada bolsillo en las barras y puntos de Plata (siempre en la familia cálida). */
 export const tonoBolsillo: Record<string, string> = {
-  operacion: "#D6D3D1", util_jessica: "#C08A35", util_julieth: "#E2BB7A", diezmo: "#8F8A85",
-  reinversion: "#6B6560", ahorro_empleada: "#A8A29E", deuda: "#4A4541", sobrante: "#C9B58A", por_pagar: "#B8836B",
+  operacion: "#C7D3D2", util_jessica: "#2F5F63", util_julieth: "#5E9094", diezmo: "#A98A55", reinversion: "#7B898B",
+  ahorro_empleada: "#CDB98F", deuda: "#46575A", sobrante: "#D8C9A8", por_pagar: "#B8836B",
 };
