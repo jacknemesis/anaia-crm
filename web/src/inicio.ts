@@ -1,6 +1,6 @@
 // Inicio: saldo vivo de las tres cuentas, cuadre con los bolsillos, el mes y las alertas.
 import { h, api, pesos, tile, selectorMes, nombreMes, sheet, inputPesos, leerPesos, toast, empty, fechaLarga } from "./lib";
-import { icon, estiloCuenta, estiloBolsillo } from "./icons";
+import { icon, estiloCuenta, estiloBolsillo, iconoCategoria } from "./icons";
 import { state, esSocia, refrescar, Cuenta, Bolsillo } from "./state";
 
 const colorVar: Record<string, string> = { mint: "#B9D6C3", sky: "#BCD0E6", lav: "#CBC0E6", butter: "#E9D49C", peach: "#EEC3AF", rose: "#E9BCC9" };
@@ -24,41 +24,66 @@ function vistaTurno(r: any) {
     h("p", { class: "foot" }, "Registra los gastos de caja con el botón + y haz el arqueo al cerrar el turno."));
 }
 
+// Las seis categorías de Jessica. Todo lo demás se acomoda en una de ellas.
+const SEIS = ["Nómina", "Administrativo", "Servicios", "Publicitario", "Arriendo", "Insumos"];
+const A_SEIS: Record<string, string> = {
+  "Nómina": "Nómina", "Turnos": "Nómina", "Vales Jessica": "Nómina", "Vales Julieth": "Nómina", "Seguridad social": "Nómina",
+  "Publicidad Meta": "Publicitario", "Publicidad TikTok": "Publicitario", "Honorarios community": "Publicitario",
+  "Luz": "Servicios", "TV e internet": "Servicios", "Servicios": "Servicios",
+  "Arriendo": "Arriendo", "Insumos y productos": "Insumos",
+};
+const seisGrupos = (gastos: { categoria: string; total: number }[]) => {
+  const t: Record<string, number> = Object.fromEntries(SEIS.map((c) => [c, 0]));
+  for (const g of gastos) t[A_SEIS[g.categoria] ?? "Administrativo"] += g.total;
+  return t;
+};
+
+function dato(k: string, n: number) {
+  return h("div", {}, h("span", {}, k), h("b", {}, pesos(n)));
+}
+
+/** Lo primero que se ve: la utilidad del mes y tres cifras. */
+function tarjetaMes(r: any) {
+  const res = r.resultado;
+  const entro = res.ventas + (res.otros_ingresos ?? 0);
+  const mes = nombreMes(r.mes).split(" ")[0].toLowerCase();
+  return h("section", { class: "oscura", "aria-label": `Resumen de ${mes}` },
+    h("div", { class: "et" }, r.cerrado ? `Utilidad de ${mes}, cerrado` : `Utilidad de ${mes}, hasta hoy`),
+    h("div", { class: "grande" + (res.utilidad < 0 ? " neg" : "") }, pesos(res.utilidad)),
+    h("div", { class: "tres" }, dato("Entró", entro), dato("Salió", res.gastos), dato("En cuentas", r.invariante?.total_cuentas ?? 0)));
+}
+
 function frag(r: any, socia: boolean) {
   const cuentas: Cuenta[] = r.cuentas ?? [];
   const bolsillos: Bolsillo[] = r.bolsillos ?? [];
-  const res = r.resultado;
-  const out = h("div", {});
+  const out = h("div", { class: "stack-gap" });
 
-  if (socia && r.invariante) out.append(tarjetaCuadre(r.invariante, bolsillos));
-
-  out.append(h("h2", { class: "sec" }, "Cuentas", h("small", {}, socia ? "Toca una para anotar el saldo del banco" : "")),
-    h("div", { class: "group" }, cuentas.map((c) => filaCuenta(c, socia))));
-
-  out.append(h("h2", { class: "sec" }, nombreMes(r.mes), h("small", {}, r.cerrado ? "Cerrado" : "En curso")),
-    h("div", { class: "trio" },
-      metrica("Ventas", res.ventas),
-      metrica("Gastos", res.gastos),
-      metrica("Utilidad", res.utilidad, res.utilidad < 0 ? "neg" : "")));
+  out.append(tarjetaMes(r));
 
   if (socia && r.alertas) {
-    out.append(h("h2", { class: "sec" }, "Para revisar", h("small", {}, r.alertas.length ? `${r.alertas.length}` : "")));
+    out.append(h("h2", { class: "sec" }, "Necesita tu ojo", h("small", {}, r.alertas.length ? `${r.alertas.length}` : "")));
     out.append(r.alertas.length
-      ? h("div", { class: "group" }, r.alertas.map((a: any) => h("div", { class: "alert" }, tile(a.nivel === "problema" ? "alert" : "info", a.nivel === "problema" ? "rose" : "butter"), h("div", { class: "t" }, a.mensaje))))
+      ? h("div", { class: "group lista-ojo" }, r.alertas.map((a: any) => h("div", { class: "alert" }, tile(a.nivel === "problema" ? "alert" : "info", a.nivel === "problema" ? "rose" : "butter"), h("div", { class: "t" }, a.mensaje))))
       : h("div", { class: "group" }, h("div", { class: "alert" }, tile("check", "mint"), h("div", { class: "t" }, "Todo en orden este mes."))));
   }
 
   const gastos = r.gastos ?? [];
-  out.append(h("h2", { class: "sec" }, "Gastos por categoría"));
-  if (!gastos.length) out.append(h("div", { class: "group" }, empty("receipt", "peach", "Sin gastos en este mes", "Cuando registres uno aparece aquí.")));
-  else {
-    const max = Math.max(...gastos.map((g: any) => g.total));
-    out.append(h("div", { class: "group" }, gastos.map((g: any) =>
-      h("div", { class: "row plain" }, h("div", { class: "txt" },
-        h("div", { class: "t" }, g.categoria),
-        h("div", { class: "hbar" }, h("i", { style: `width:${Math.max(2, (g.total / max) * 100)}%` }))),
-        h("div", { class: "v" }, pesos(g.total), h("small", {}, g.veces === 1 ? "1 registro" : `${g.veces} registros`))))));
-  }
+  const tot = seisGrupos(gastos);
+  const suma = Object.values(tot).reduce((a, b) => a + b, 0);
+  out.append(h("h2", { class: "sec" }, "En qué se fue", h("small", {}, suma ? pesos(suma) : "")));
+  out.append(h("div", { class: "cats" }, SEIS.map((c) => {
+    const v = tot[c];
+    const pct = suma ? Math.round((v / suma) * 100) : 0;
+    return h("div", { class: "cat" + (v ? "" : " vacia") },
+      h("div", { class: "top" }, h("span", { class: "ico", "aria-hidden": "true" }, icon(iconoCategoria[c])), h("span", { class: "pct" }, v ? `${pct} %` : "")),
+      h("div", {}, h("span", { class: "k" }, c), h("span", { class: "v" }, v ? pesos(v) : "Sin gastos")),
+      h("span", { class: "barra" }, h("i", { style: `width:${pct}%` })));
+  })));
+
+  out.append(h("h2", { class: "sec" }, "Cuentas", h("small", {}, socia ? "Toca una para anotar el saldo del banco" : "")),
+    h("div", { class: "group" }, cuentas.map((c) => filaCuenta(c, socia))));
+
+  if (socia && r.invariante) out.append(tarjetaCuadre(r.invariante, bolsillos));
   return out;
 }
 

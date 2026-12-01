@@ -3,7 +3,7 @@
 // abrirOtros guarda los registros poco frecuentes (traslados, devoluciones,
 // ajustes) y solo lo ven las socias.
 import { h, api, sheet, toast, tile, seg, inputPesos, leerPesos, nombreMes, moverMes, mesDe, pesos } from "./lib";
-import { icon, estiloCuenta } from "./icons";
+import { icon, estiloCuenta, iconoCategoria } from "./icons";
 import { state, esSocia, refrescar, cargarCatalogo, Cuenta } from "./state";
 
 type Modo = "gasto" | "traslado" | "otro";
@@ -297,18 +297,28 @@ export function abrirRegistro(_inicial?: string) {
   const leido = h("p", { class: "leido", hidden: true });
   const valor = h("div", { class: "valor" }, monto, leido);
 
-  // Foto: si hay lectura automática, es el primer paso.
-  const fotoIn = h("input", { type: "file", accept: "image/*,application/pdf", class: "sr", id: "f-foto" });
+  // Foto: primer paso. La banda del segundo paso muestra la miniatura y lo que se leyó.
+  const fotoCam = h("input", { type: "file", accept: "image/*", capture: "environment", class: "sr", id: "f-cam" });
+  const fotoGal = h("input", { type: "file", accept: "image/*,application/pdf", class: "sr", id: "f-gal" });
   const fotoImg = h("img", { alt: "", hidden: true });
-  const fotoT = h("span", { class: "t" }, cat.lectura ? "Sube el comprobante" : "Foto del comprobante");
-  const fotoS = h("span", { class: "s" }, cat.lectura ? "Leo el valor y el banco por ti" : "Toca para tomarla o elegirla");
-  const foto = h("label", { class: "comprobante", for: "f-foto" }, fotoImg, h("span", { class: "ico butter", "aria-hidden": "true" }, icon("camera")), h("span", { class: "txt" }, fotoT, fotoS), fotoIn);
+  const fotoT = h("b", {}, "Comprobante");
+  const fotoS = h("span", {}, "");
+  const foto = h("div", { class: "leido-banda", hidden: true }, fotoImg, h("p", {}, fotoT, fotoS));
 
   const desc = h("input", { id: "f-desc", maxlength: 300, autocomplete: "off", enterkeyhint: "done" });
 
   const queBox = opciones(ques, () => que, (v) => { que = v; actualizar(); }, "Qué fue");
   const salidaBox = opciones(salidas, () => salida, (v) => { salida = v; actualizar(); }, "Por dónde salió");
-  const catBox = opciones(CATEGORIAS.map((c) => [c, c] as [string, string]), () => categoria, (v) => { categoria = v; categoriaTocada = true; }, "Categoría");
+  let sugerida = "";
+  const catBox = (() => {
+    const box = h("div", { class: "cat6", role: "group", "aria-label": "Categoría" });
+    const pintar = () => {
+      box.replaceChildren(...CATEGORIAS.map((c) => h("button", { type: "button", class: "c6", "aria-pressed": String(c === categoria), onclick: () => { categoria = c; categoriaTocada = true; pintar(); } },
+        !categoriaTocada && c === sugerida && c !== categoria ? h("span", { class: "suger" }, "Sugerida") : "", icon(iconoCategoria[c]), c)));
+    };
+    pintar();
+    return Object.assign(box, { pintar });
+  })();
   const excesoBox = opciones([["siguiente", "Sueldo del mes siguiente"], ["utilidades", "Adelanto de utilidades"]] as ["siguiente" | "utilidades", string][],
     () => excesoA, (v) => (excesoA = v), "A dónde va lo que pasa del sueldo");
 
@@ -334,7 +344,7 @@ export function abrirRegistro(_inicial?: string) {
     bolSaldo.textContent = bol ? `Disponible: ${pesos(bol.saldo)}` + (leerPesos(monto.value) > bol.saldo ? `. Queda en ${pesos(bol.saldo - leerPesos(monto.value))} (anticipo).` : "") : "";
     desc.placeholder = esVale ? "Para qué fue (opcional)" : que === "bolsillo" ? "Ej.: diezmo a la iglesia, mueble, gasto personal" : turno ? "Qué se compró" : "Ej.: Turno Diana, recarga TikTok";
     const banco = salida === "bancolombia" || salida === "bold";
-    fotoS.textContent = cat.lectura ? (banco ? "Obligatoria por banco · leo el valor por ti" : "Leo el valor y el banco por ti") : banco ? "Obligatoria: todo pago por banco lleva captura" : "Opcional en efectivo";
+    void banco;
     // Vales: cuánto queda del sueldo y qué pasa si se pasa.
     cupoTxt.hidden = !esVale;
     pasoExceso.hidden = true;
@@ -358,20 +368,22 @@ export function abrirRegistro(_inicial?: string) {
   desc.addEventListener("input", () => {
     if (categoriaTocada || que !== "spa" || turno) return;
     const s = sugerir(desc.value);
-    if (s && s !== categoria) { categoria = s; catBox.pintar(); }
+    if (s && s !== categoria) { categoria = s; sugerida = s; catBox.pintar(); }
   });
 
-  fotoIn.addEventListener("change", async () => {
-    const f = fotoIn.files?.[0];
-    if (!f) return;
+  let irPaso2 = () => {};
+  async function recibir(f: File) {
     archivo = await aJPEG(f);
     if (archivo.type.startsWith("image/")) { fotoImg.src = URL.createObjectURL(archivo); fotoImg.hidden = false; }
+    foto.hidden = false;
     foto.classList.add("lista");
     fotoT.textContent = "Comprobante listo";
     fotoS.textContent = archivo.name;
+    irPaso2();
     if (!cat.lectura) return;
     foto.classList.add("leyendo");
-    fotoS.textContent = "Leyendo el comprobante…";
+    fotoT.textContent = "Leyendo el comprobante…";
+    fotoS.textContent = "";
     try {
       const fd = new FormData();
       fd.set("comprobante", archivo);
@@ -383,23 +395,48 @@ export function abrirRegistro(_inicial?: string) {
       }
       const d = [l.destinatario, l.concepto].filter(Boolean).join(" · ");
       if (d && !desc.value) { desc.value = d; desc.dispatchEvent(new Event("input")); llenado.push("la descripción"); }
-      fotoS.textContent = llenado.length ? "Leído" : "No encontré datos claros: escríbelos a mano";
       if (llenado.length) {
-        leido.textContent = `Leí ${llenado.join(", ").replace(/, ([^,]*)$/, " y $1")} del comprobante. Revísalo antes de guardar.`;
-        leido.hidden = false;
-        valor.classList.add("leido-ok");
+        fotoT.textContent = "Leí la captura";
+        fotoS.textContent = `Leí ${llenado.join(", ").replace(/, ([^,]*)$/, " y $1")}. Revísalo antes de guardar.`;
+      } else {
+        fotoT.textContent = "No encontré datos claros";
+        fotoS.textContent = "Escribe el valor a mano.";
       }
     } catch {
-      fotoS.textContent = "No pude leerlo: escribe el valor a mano";
+      fotoT.textContent = "No pude leerla";
+      fotoS.textContent = "Escribe el valor a mano.";
     } finally {
       foto.classList.remove("leyendo");
       actualizar();
     }
-  });
+  }
+  for (const inp of [fotoCam, fotoGal]) inp.addEventListener("change", () => { const f = inp.files?.[0]; if (f) void recibir(f); });
 
   const guardar = h("button", { class: "pill dark big", type: "submit" }, "Guardar");
-  const form = h("form", { class: "registro", novalidate: true },
-    cat.lectura ? foto : "",
+  const puntos = h("div", { class: "pasos-reg", "aria-hidden": "true" }, h("i", { class: "on" }), h("i"));
+
+  // Paso 1: la captura. En efectivo se puede seguir sin foto.
+  const visor = h("div", { class: "visor" },
+    h("span", { class: "esq a" }), h("span", { class: "esq b" }), h("span", { class: "esq c" }), h("span", { class: "esq d" }),
+    h("div", {}, h("b", {}, turno ? "Foto del comprobante" : "Sube la captura del pago"),
+      h("small", {}, cat.lectura ? "Leo el valor y el banco por ti." : "Todo pago por banco lleva captura.")),
+    h("span", { class: "linea" }));
+  const filaGuia = (ico: string, t: string, sub: string) => h("div", { class: "row plain" }, tile(ico, "butter"), h("div", { class: "txt" }, h("div", { class: "t" }, t), h("div", { class: "s" }, sub)));
+  const paso1 = h("div", { class: "paso1" },
+    visor,
+    h("div", { class: "botones2" },
+      h("label", { class: "btn2 negro", for: "f-cam" }, icon("camera"), "Tomar foto"),
+      h("label", { class: "btn2", for: "f-gal" }, icon("gallery"), "Galería")),
+    fotoCam, fotoGal,
+    h("div", { class: "group guia" },
+      filaGuia("bank", "Bancolombia", "La pantalla de “Transferencia exitosa”"),
+      filaGuia("wallet", "Bold", "El detalle del movimiento, no la lista"),
+      filaGuia("eye", "Tapa la clave dinámica", "Antes de tomar la captura")),
+    h("button", { type: "button", class: "link-sutil sin-foto", onclick: () => irPaso2() }, "Es en efectivo: sigo sin foto"));
+
+  // Paso 2: revisar y guardar.
+  const paso2 = h("div", { class: "registro paso2", hidden: true },
+    foto,
     valor,
     ques.length > 1 ? pasoQue : "",
     cupoTxt,
@@ -408,9 +445,15 @@ export function abrirRegistro(_inicial?: string) {
     pasoCat,
     pasoExceso,
     pasoDesc,
-    cat.lectura ? "" : foto,
     guardar,
     esSocia() ? h("button", { type: "button", class: "link-sutil", onclick: () => { close(); abrirOtros(); } }, "Otros registros: devoluciones, ajustes, traslados") : "");
+  const form = h("form", { class: "registro-pasos", novalidate: true }, puntos, paso1, paso2);
+  irPaso2 = () => {
+    paso1.hidden = true;
+    paso2.hidden = false;
+    puntos.children[1].classList.add("on");
+    if (!leerPesos(monto.value)) setTimeout(() => monto.focus(), 60);
+  };
   actualizar();
 
   form.addEventListener("submit", async (e) => {
@@ -459,7 +502,6 @@ export function abrirRegistro(_inicial?: string) {
   });
 
   close = sheet(turno ? "Gasto de caja" : "Registrar", form);
-  setTimeout(() => (cat.lectura ? foto : monto).focus(), 80);
 }
 
 export const iconoAgregar = () => icon("plus");

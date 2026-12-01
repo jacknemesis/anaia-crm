@@ -31,6 +31,14 @@ const P: Record<string, string> = {
   leaf: '<path d="M5 19c0-8 5-13 14-14-1 9-6 14-14 14z"/><path d="M5 19 13 11"/>',
   user: '<circle cx="12" cy="8.5" r="3.5"/><path d="M5 20c.8-3.8 3.6-5.5 7-5.5s6.2 1.7 7 5.5"/>',
   tag: '<path d="M4 12.5V5h7.5l8.5 8.5-7.5 7.5z"/><circle cx="8.3" cy="9.3" r="1.2"/>',
+  nom: '<circle cx="9" cy="8" r="3.3"/><path d="M3.2 19.2c.7-3.2 3-4.9 5.8-4.9s5.1 1.7 5.8 4.9M15.8 5a3.2 3.2 0 0 1 0 6M17.8 14.5c1.6.6 2.6 2 2.9 4.2"/>',
+  adm: '<rect x="4.5" y="3.5" width="15" height="17" rx="3"/><path d="M8.5 8.5h7M8.5 12h7M8.5 15.5h4"/>',
+  ser: '<path d="M13 3 5.8 13h5.3l-1 8L18.2 11h-5.4z"/>',
+  pub: '<path d="M4.5 10v4a1.4 1.4 0 0 0 1.4 1.4h1.5l8.6 4.3V4.3L7.4 8.6H5.9A1.4 1.4 0 0 0 4.5 10zM19 9.6a3.4 3.4 0 0 1 0 4.8"/>',
+  arr: '<path d="M4 11 12 4.5l8 6.5v8.3a1.2 1.2 0 0 1-1.2 1.2H5.2A1.2 1.2 0 0 1 4 19.3z"/><circle cx="12" cy="13.3" r="1.9"/><path d="M12 15.2v2.8"/>',
+  ins: '<path d="M9.3 3.5h5.4v2.7l2 2.4v10.2a1.7 1.7 0 0 1-1.7 1.7H9a1.7 1.7 0 0 1-1.7-1.7V8.6l2-2.4zM9.3 6.2h5.4M12 11.3c1.2 1.4 1.7 2.3 1.7 3a1.7 1.7 0 0 1-3.4 0c0-.7.5-1.6 1.7-3z"/>',
+  gallery: '<rect x="3.5" y="4.5" width="17" height="15" rx="3"/><circle cx="9" cy="9.7" r="1.6"/><path d="m4 17 4.6-4.4 3.4 3 3-2.6 5 4.3"/>',
+  eye: '<path d="M2.8 12S6.2 5.8 12 5.8 21.2 12 21.2 12 17.8 18.2 12 18.2 2.8 12 2.8 12z"/><circle cx="12" cy="12" r="2.8"/>',
   scale: '<path d="M12 4v16M6 20h12M5 8h14M5 8l-2.5 6a2.5 2.5 0 0 0 5 0zM19 8l-2.5 6a2.5 2.5 0 0 0 5 0z"/>',
 };
 
@@ -74,4 +82,9 @@ export const estiloBolsillo: Record<string, [string, string]> = {
   util_jessica: ["heart", "rose"],
   util_julieth: ["heart", "lav"],
   sobrante: ["scale", "butter"],
+};
+
+/** Íconos de las seis categorías de Jessica. */
+export const iconoCategoria: Record<string, string> = {
+  Nómina: "nom", Administrativo: "adm", Servicios: "ser", Publicitario: "pub", Arriendo: "arr", Insumos: "ins",
 };

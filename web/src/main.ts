@@ -139,7 +139,7 @@ function shell() {
     h("div", { class: "who" }, h("span", { class: "avatar sm rose" }, u.nombre[0]), u.nombre,
       h("button", { class: "pill sm", style: "margin-left:auto", onclick: salir }, "Salir")));
 
-  const tab = (r: Ruta) => h("button", { "aria-current": r === actual ? "page" : null, onclick: () => (location.hash = `#/${r.id}`) }, icon(r.ico), r.nombre.split(" ")[0]);
+  const tab = (r: Ruta) => h("button", { "aria-current": r === actual ? "page" : null, onclick: () => (location.hash = `#/${r.id}`) }, icon(r.ico), ({ dia: "Día", inicio: "Inicio", revisar: "Revisar" } as Record<string, string>)[r.id] ?? r.nombre.split(" ")[0]);
   const vis = visibles();
   const principales = vis.filter((r) => ["inicio", "revisar", "dia"].includes(r.id));
   const resto = vis.filter((r) => !principales.includes(r));
