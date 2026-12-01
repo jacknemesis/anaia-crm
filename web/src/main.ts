@@ -16,16 +16,19 @@ import { vistaAjustes } from "./ajustes";
 type Espacio = "Día" | "Contabilidad" | "Utilidades";
 type Ruta = { id: string; nombre: string; ico: string; color: string; vista: (el: HTMLElement) => Promise<void>; roles: string[]; espacio: Espacio };
 const rutas: Ruta[] = [
-  { id: "dia", nombre: "Cierre del día", ico: "cash", color: "mint", vista: vistaDia, roles: ["socia", "staff", "turno"], espacio: "Día" },
-  { id: "inicio", nombre: "Inicio", ico: "home", color: "peach", vista: vistaInicio, roles: ["socia"], espacio: "Contabilidad" },
+  { id: "dia", nombre: "Hoy", ico: "cash", color: "mint", vista: vistaDia, roles: ["socia", "staff", "turno"], espacio: "Día" },
+  { id: "inicio", nombre: "Mes", ico: "home", color: "peach", vista: vistaInicio, roles: ["socia"], espacio: "Contabilidad" },
   { id: "movimientos", nombre: "Movimientos", ico: "chat", color: "sky", vista: vistaMovimientos, roles: ["socia"], espacio: "Contabilidad" },
   { id: "plata", nombre: "Plata", ico: "coins", color: "butter", vista: vistaPlata, roles: ["socia"], espacio: "Contabilidad" },
   { id: "revisar", nombre: "Por revisar", ico: "bank", color: "sky", vista: vistaRevisar, roles: ["socia"], espacio: "Contabilidad" },
   { id: "cierre", nombre: "Utilidades", ico: "pie", color: "rose", vista: vistaCierre, roles: ["socia"], espacio: "Utilidades" },
   { id: "ajustes", nombre: "Ajustes", ico: "gear", color: "lav", vista: vistaAjustes, roles: ["socia"], espacio: "Utilidades" },
 ];
-const enDock = ["dia", "inicio", "movimientos", "plata", "cierre"];
+// Camino diario: Mes, Plata, Registrar al centro, Utilidades. Lo demás va en Más.
+const enDock = ["dia", "inicio", "plata", "cierre"];
+const grupoDock = (id: string) => (id === "movimientos" ? "inicio" : id);
 
+const MAS_SUB: Record<string, string> = { dia: "Lo que reporta el turno al cerrar", revisar: "Lo que avisó el banco frente a lo registrado", ajustes: "Reparto, categorías y equipo" };
 const root = document.getElementById("root")!;
 let main: HTMLElement;
 
@@ -141,25 +144,25 @@ function shell() {
     h("div", { class: "who" }, h("span", { class: "avatar sm rose" }, u.nombre[0]), u.nombre,
       h("button", { class: "pill sm", style: "margin-left:auto", onclick: salir }, "Salir")));
 
-  const tab = (r: Ruta) => h("button", { "aria-current": r === actual ? "page" : null, onclick: () => (location.hash = `#/${r.id}`) }, icon(r.ico), ({ dia: "Hoy", inicio: "Inicio", movimientos: "Mes", plata: "Plata", cierre: "Utilidades" } as Record<string, string>)[r.id] ?? r.nombre);
+  const tab = (r: Ruta) => h("button", { "aria-current": r.id === grupoDock(actual.id) ? "page" : null, onclick: () => (location.hash = `#/${r.id}`) }, icon(r.ico), r.nombre);
   const vis = visibles();
   const principales = enDock.map((id) => vis.find((r) => r.id === id)).filter(Boolean) as Ruta[];
-  const resto = vis.filter((r) => !principales.includes(r));
+  // "Hoy" es del turno: las socias lo tienen en Más; el turno lo tiene en la barra.
+  const barra = u.rol === "socia" ? principales.filter((r) => r.id !== "dia") : principales;
+  const resto = vis.filter((r) => !barra.includes(r) && r.id !== "movimientos");
   const abrirMas = () => {
-    const close = sheet(u.nombre, h("div", { class: "group" },
-      resto.map((r) => h("button", { class: "row", onclick: () => { close(); location.hash = `#/${r.id}`; } }, tile(r.ico, r.color), h("div", { class: "txt t" }, r.nombre), icon("right"))),
-      h("button", { class: "row", onclick: () => { close(); salir(); } }, tile("logout", "rose"), h("div", { class: "txt t" }, "Salir"))));
+    const close = sheet("Más", h("div", { class: "group" },
+      resto.map((r) => h("button", { class: "row", onclick: () => { close(); location.hash = `#/${r.id}`; } }, tile(r.ico, r.color), h("div", { class: "txt" }, h("div", { class: "t" }, r.nombre === "Hoy" ? "Hoy: cierre del turno" : r.nombre), h("div", { class: "s" }, MAS_SUB[r.id] ?? "")), icon("right"))),
+      h("button", { class: "row", onclick: () => { close(); salir(); } }, tile("logout", "rose"), h("div", { class: "txt" }, h("div", { class: "t" }, "Salir"), h("div", { class: "s" }, u.nombre)))));
     document.querySelectorAll(".sheet .row > svg").forEach((s) => s.classList.add("chev"));
   };
-  const add = h("button", { class: "add", "aria-label": "Registrar", onclick: () => abrirRegistro() }, icon("plus"));
-  const items = principales.map(tab);
+  const add = h("button", { class: "add", "aria-label": "Registrar", onclick: () => abrirRegistro() }, icon("plus"), h("span", { class: "sr" }, "Registrar"));
+  const mas = h("button", { "aria-current": resto.includes(actual) ? "page" : null, onclick: abrirMas }, icon("more"), "Más");
+  const items: Node[] = barra.map(tab);
   items.splice(Math.min(2, items.length), 0, add);
-  const tabbar = h("nav", { class: "tabbar", "aria-label": "Secciones" }, items);
+  const tabbar = h("nav", { class: "tabbar", "aria-label": "Secciones" }, items, mas);
 
-  // En el celular no hay barra lateral: el logo a la izquierda y tu inicial a la derecha abre el resto.
-  const mtop = h("header", { class: "mtop" },
-    h("img", { src: "/logo.svg", alt: "Anaia Spa", width: 84, height: 50 }),
-    h("button", { class: "yo", "aria-label": "Más opciones", onclick: abrirMas }, u.nombre[0]));
+  const mtop = h("header", { class: "mtop" }, h("img", { src: "/logo.svg", alt: "Anaia Spa", width: 84, height: 50 }));
   root.replaceChildren(h("div", { class: "app" }, side, h("div", {}, mtop, main)), tabbar);
   pintarVista();
 }

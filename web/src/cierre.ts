@@ -7,7 +7,6 @@ import { icon, marca } from "./icons";
 import { state, cargarCatalogo } from "./state";
 
 let mesCierre = "";
-let paso = 0;
 let foco = ""; // input que se estaba editando, para devolverle el foco al recalcular
 const manuales = { reinversion: 0, ahorro_empleada: 0, abono_deuda: 0, nota: "" };
 let conDisponible = false;
@@ -19,12 +18,10 @@ export async function vistaCierre(root: HTMLElement) {
   if (!mesCierre) mesCierre = state.cat!.mes_abierto || moverMes(actual, -1);
   const q = `reinversion=${manuales.reinversion}&ahorro_empleada=${manuales.ahorro_empleada}&abono_deuda=${manuales.abono_deuda}`;
   const v = await api("GET", `/api/cierres/${mesCierre}?${q}`);
-  const pasos = ["Ventas", "Gastos", "Reparto", "Cerrar"];
-  const ir = (n: number) => { paso = n; vistaCierre(root); window.scrollTo({ top: 0 }); };
 
   const head = h("header", { class: "head" },
     h("div", {}, h("p", { class: "sub" }, v.cerrado ? "Cerrado y repartido" : `Borrador de ${nombreMes(mesCierre).split(" ")[0].toLowerCase()}`), h("h1", {}, "Utilidades")),
-    selectorMes(mesCierre, (m) => { mesCierre = m; paso = 0; vistaCierre(root); }, actual));
+    selectorMes(mesCierre, (m) => { mesCierre = m; vistaCierre(root); }, actual));
 
   if (v.cerrado) {
     root.replaceChildren(head,
@@ -34,25 +31,22 @@ export async function vistaCierre(root: HTMLElement) {
     return;
   }
 
-  const nav = h("nav", { class: "steps", "aria-label": "Pasos del cierre" }, pasos.map((p, i) =>
-    h("button", { class: i < paso ? "done" : "", "aria-current": i === paso ? "step" : null, onclick: () => ir(i) },
-      h("b", {}, i < paso ? icon("check") : String(i + 1)), p)));
-
   const res = v.resultado;
   const totalGastos = res.gastos + (v.por_pagar ?? 0);
   const utilidad = res.ventas + res.otros_ingresos - totalGastos;
-  let cuerpo: Node;
-  if (paso === 0) {
+  let cuerpoV: Node, cuerpoG: Node, cuerpoR: Node, cuerpoC: Node;
+  {
     const porCuenta = Object.entries(res.ventas_por_cuenta ?? {}) as [string, number][];
     const cuentaDe = (id: string) => state.cat!.cuentas.find((c) => String(c.id) === id);
     const nombre = (id: string) => cuentaDe(id)?.nombre ?? "Sin cuenta";
-    cuerpo = h("div", {},
+    cuerpoV = h("div", {},
       h("div", { class: "group" },
         porCuenta.length ? porCuenta.filter(([, n]) => n).map(([id, n]) => h("div", { class: "row" }, marca(cuentaDe(id)?.clave ?? "", 38), h("div", { class: "txt" }, h("div", { class: "t" }, nombre(id))), h("div", { class: "v" }, pesos(n))))
           : h("div", { class: "row plain" }, h("div", { class: "txt s" }, "No hay ventas registradas en este mes.")),
         h("div", { class: "result" }, "Ventas del mes", h("span", { class: "n num" }, pesos(res.ventas)))),
       h("p", { class: "foot" }, "Compáralo con los pagos del resumen financiero de Fresha. Si falta algo, regístralo antes de seguir."));
-  } else if (paso === 1) {
+  }
+  {
     // Gastos agrupados como en el Excel; cada grupo se abre para ver el detalle.
     const grupos = new Map<string, { total: number; items: any[] }>();
     for (const g of v.gastos as any[]) {
@@ -61,7 +55,7 @@ export async function vistaCierre(root: HTMLElement) {
       x.total += g.total; x.items.push(g); grupos.set(k, x);
     }
     const fijos: any[] = v.fijos ?? [];
-    cuerpo = h("div", {},
+    cuerpoG = h("div", {},
       fijos.length ? h("div", {},
         h("h2", { class: "sec", style: "margin-top:4px" }, "Pagos fijos", h("small", {}, "Cuentan aunque no estén pagados")),
         h("div", { class: "group" }, fijos.map((f) => h("div", { class: "row" },
@@ -84,37 +78,39 @@ export async function vistaCierre(root: HTMLElement) {
         h("div", { class: "row plain" }, h("div", { class: "txt t" }, "Ventas"), h("div", { class: "v" }, pesos(res.ventas))),
         h("div", { class: "row plain" }, h("div", { class: "txt t" }, "Total gastos"), h("div", { class: "v" }, "−" + pesos(totalGastos))),
         h("div", { class: "result" }, "Utilidad", h("span", { class: "n num " + (utilidad < 0 ? "neg" : "pos") }, pesos(utilidad)))));
-  } else if (paso === 2) {
-    cuerpo = h("div", {}, cascada(v, true, () => vistaCierre(root)),
+  }
+  {
+    cuerpoR = h("div", {}, cascada(v, true, () => vistaCierre(root)),
       v.error ? h("p", { class: "foot neg", role: "alert" }, v.error === "los porcentajes de las socias deben sumar 100 %" ? "Falta configurar el porcentaje de cada socia en Ajustes (deben sumar 100 %)." : v.error) : "",
       h("p", { class: "foot" }, `Primero se restan el abono a la deuda y el ahorro de la empleada; el diezmo es el ${(v.diezmo_pct_bp / 100).toLocaleString("es-CO")} % de lo que queda. La reinversión sale después.`));
-  } else {
+  }
+  {
     const nota = h("textarea", { id: "c-nota", maxlength: 500, placeholder: "Opcional" });
     nota.value = manuales.nota;
     nota.addEventListener("input", () => (manuales.nota = nota.value));
-    const btn = h("button", { class: "pill dark big", disabled: !!v.error, onclick: async () => {
+    const btn = h("button", { class: "pill primary big", disabled: !!v.error, onclick: async () => {
       if (!confirm(`¿Cerrar ${nombreMes(mesCierre)}? Después no se podrán registrar más movimientos en ese mes.`)) return;
       btn.disabled = true;
       try {
         await api("POST", `/api/cierres/${mesCierre}`, manuales);
         toast(`${nombreMes(mesCierre)} cerrado y repartido en los bolsillos`);
-        paso = 0;
         await cargarCatalogo();
         vistaCierre(root);
       } catch (err: any) { toast(err.message, true); btn.disabled = false; }
     } }, icon("lock"), `Cerrar ${nombreMes(mesCierre).toLowerCase()}`);
-    cuerpo = h("div", { class: "stack-gap" },
+    cuerpoC = h("div", { class: "stack-gap" },
       h("div", { class: "lock" }, icon("info"), "Al cerrar, cada valor del reparto pasa a su bolsillo, lo que falta de los fijos queda en Por pagar y el mes se bloquea."),
-      cascada(v, false),
       h("div", { class: "group" }, h("div", { class: "field stack" }, h("label", { for: "c-nota" }, "Nota del cierre"), nota)),
       btn,
       imagenReparto(v, true));
   }
 
-  const footer = h("div", { class: "pie-pasos" },
-    paso > 0 ? h("button", { class: "pill", onclick: () => ir(paso - 1) }, icon("left"), "Atrás") : h("span"),
-    paso < 3 ? h("button", { class: "pill primary", onclick: () => ir(paso + 1) }, "Siguiente", icon("right")) : "");
-  root.replaceChildren(head, nav, cuerpo, footer);
+  const plegable = (t: string, n: string, c: Node) => h("details", { class: "plegable" }, h("summary", {}, h("span", {}, t), h("b", { class: "num" }, n), icon("right")), c);
+  root.replaceChildren(head,
+    h("div", { class: "stack-gap" },
+      cuerpoR,
+      h("div", { class: "plegables" }, plegable("Ventas del mes", pesos(res.ventas), cuerpoV), plegable("Gastos del mes", pesos(totalGastos), cuerpoG)),
+      cuerpoC));
   if (foco) {
     const el = root.querySelector<HTMLInputElement>(`input[aria-label="${foco}"]`);
     foco = "";

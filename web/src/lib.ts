@@ -160,3 +160,10 @@ export function seg<T extends string>(opciones: [T, string][], actual: T, onChan
 export function empty(ico: string, color: string, titulo: string, texto: string) {
   return h("div", { class: "empty" }, tile(ico, color, true), h("b", {}, titulo), texto);
 }
+
+/** Mes tiene dos caras: el resumen y el hilo de movimientos. */
+export function pestanasMes(actual: "resumen" | "movimientos") {
+  return h("nav", { class: "seg2", "aria-label": "Vista del mes" },
+    h("a", { href: "#/inicio", "aria-current": actual === "resumen" ? "page" : null }, "Resumen"),
+    h("a", { href: "#/movimientos", "aria-current": actual === "movimientos" ? "page" : null }, "Movimientos"));
+}

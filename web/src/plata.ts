@@ -52,15 +52,24 @@ export async function vistaPlata(root: HTMLElement) {
       h("div", { class: "v" + (valor < 0 ? " neg" : "") }, pesos(valor)));
   };
 
+  // Una sola pregunta a la vez: dónde está, o de quién es.
+  let vista: "donde" | "quien" = "donde";
+  const lista = h("div", { class: "group" });
+  const pintar = () => {
+    lista.className = "group" + (vista === "donde" ? " lista-cuentas" : "");
+    lista.replaceChildren(...(vista === "donde" ? cuentas.map(filaCuenta) : partes.map((p) => quien(p[0], p[1], p[2], p[3]))));
+    tabs.querySelectorAll("button").forEach((b) => b.setAttribute("aria-pressed", String((b as HTMLElement).dataset.v === vista)));
+    nota.textContent = vista === "donde" ? "Toca una cuenta para anotar el saldo que muestra el banco." : "Para pagar el diezmo, la deuda o usar la reinversión: Registrar → De un bolsillo.";
+  };
+  const tabs = h("div", { class: "seg2", role: "group", "aria-label": "Qué quieres ver" },
+    h("button", { "data-v": "donde", onclick: () => { vista = "donde"; pintar(); } }, "¿Dónde está?"),
+    h("button", { "data-v": "quien", onclick: () => { vista = "quien"; pintar(); } }, "¿De quién es?"));
+  const nota = h("p", { class: "foot" });
+  pintar();
+
   root.replaceChildren(
     h("header", { class: "head" },
       h("div", {}, h("p", { class: "sub" }, fechaLarga(state.cat!.hoy)), h("h1", {}, "Plata")),
       h("a", { class: "pildora", href: "#/revisar" }, icon("bank"), "Revisar banco")),
-    h("div", { class: "stack-gap" },
-      dark,
-      h("h2", { class: "sec" }, "¿Dónde está?", h("small", {}, "Toca una para anotar el saldo del banco")),
-      h("div", { class: "group lista-cuentas" }, cuentas.map(filaCuenta)),
-      h("h2", { class: "sec" }, "¿De quién es?", h("small", {}, "Cada peso tiene dueño")),
-      h("div", { class: "group" }, partes.map((p) => quien(p[0], p[1], p[2], p[3]))),
-      h("p", { class: "foot" }, "Para pagar el diezmo, la deuda o usar la reinversión: Registrar → De un bolsillo. Cada cierre suma el reparto del mes a su bolsillo.")));
+    h("div", { class: "stack-gap" }, dark, tabs, lista, nota));
 }

@@ -1,5 +1,5 @@
 // Inicio: saldo vivo de las tres cuentas, cuadre con los bolsillos, el mes y las alertas.
-import { h, api, pesos, tile, selectorMes, nombreMes, sheet, inputPesos, leerPesos, toast, empty, fechaLarga } from "./lib";
+import { h, api, pesos, tile, selectorMes, nombreMes, sheet, inputPesos, leerPesos, toast, fechaLarga, pestanasMes } from "./lib";
 import { icon, marca, iconoCategoria } from "./icons";
 import { state, esSocia, refrescar, Cuenta } from "./state";
 
@@ -7,10 +7,12 @@ export async function vistaInicio(root: HTMLElement) {
   const r = await api("GET", `/api/resumen?mes=${state.mes}`);
   const u = state.user!;
   const hoy = state.cat!.hoy;
+  const nom = nombreMes(state.mes).split(" ")[0];
   root.replaceChildren(
     h("header", { class: "head" },
-      h("div", {}, h("p", { class: "sub" }, fechaLarga(hoy)), h("h1", {}, `Hola, ${u.nombre}`)),
-      h("div", { class: "head-der" }, selectorMes(state.mes, (m) => { state.mes = m; refrescar(); }, hoy.slice(0, 7)))),
+      h("div", {}, h("p", { class: "sub" }, u.rol === "turno" ? `Hola, ${u.nombre}` : fechaLarga(hoy)), h("h1", {}, u.rol === "turno" ? "Caja" : nom)),
+      u.rol === "socia" ? h("div", { class: "head-der" }, selectorMes(state.mes, (m) => { state.mes = m; refrescar(); }, hoy.slice(0, 7))) : ""),
+    u.rol === "socia" ? pestanasMes("resumen") : "",
     u.rol === "turno" ? vistaTurno(r) : frag(r, esSocia()),
   );
 }
@@ -55,41 +57,31 @@ function tarjetaMes(r: any) {
 }
 
 function frag(r: any, socia: boolean) {
-  const cuentas: Cuenta[] = r.cuentas ?? [];
   const out = h("div", { class: "stack-gap" });
-
   out.append(tarjetaMes(r));
 
-  if (socia && r.alertas) {
-    out.append(h("h2", { class: "sec" }, "Necesita tu ojo", h("small", {}, r.alertas.length ? `${r.alertas.length}` : "")));
-    out.append(r.alertas.length
-      ? h("div", { class: "group lista-ojo" }, r.alertas.map((a: any) => h("div", { class: "alert" }, tile(a.nivel === "problema" ? "alert" : "info", a.nivel === "problema" ? "rose" : "butter"), h("div", { class: "t" }, a.mensaje))))
-      : h("div", { class: "group" }, h("div", { class: "alert" }, tile("check", "mint"), h("div", { class: "t" }, "Todo en orden este mes."))));
+  // Avisos: una sola línea; se abren si hay algo que mirar.
+  const al: any[] = socia ? r.alertas ?? [] : [];
+  if (al.length) {
+    out.append(h("button", { class: "aviso-banda", onclick: () => sheet("Necesita tu ojo", h("div", { class: "group lista-ojo" },
+      al.map((a: any) => h("div", { class: "alert" }, tile(a.nivel === "problema" ? "alert" : "info", a.nivel === "problema" ? "rose" : "butter"), h("div", { class: "t" }, a.mensaje))))) },
+      tile("alert", "butter"), h("span", { class: "txt" }, al[0].mensaje), al.length > 1 ? h("b", {}, `+${al.length - 1}`) : ""));
   }
 
   const gastos = r.gastos ?? [];
   const tot = seisGrupos(gastos);
   const suma = Object.values(tot).reduce((a, b) => a + b, 0);
+  const mayor = Math.max(...Object.values(tot), 1);
   out.append(h("h2", { class: "sec" }, "En qué se fue", h("small", {}, suma ? pesos(suma) : "")));
-  out.append(h("div", { class: "cats" }, SEIS.map((c) => {
+  out.append(h("div", { class: "group seis" }, SEIS.map((c) => {
     const v = tot[c];
     const pct = suma ? Math.round((v / suma) * 100) : 0;
-    return h("div", { class: "cat" + (v ? "" : " vacia") },
-      h("div", { class: "top" }, h("span", { class: "ico noche", "aria-hidden": "true" }, icon(iconoCategoria[c])), h("span", { class: "pct" }, v ? `${pct} %` : "")),
-      h("div", {}, h("span", { class: "k" }, c), h("span", { class: "v" }, v ? pesos(v) : "Sin gastos")),
-      h("span", { class: "barra" }, h("i", { style: `width:${pct}%` })));
+    return h("div", { class: "cat-fila" + (v ? "" : " vacia") },
+      h("span", { class: "ico noche", "aria-hidden": "true" }, icon(iconoCategoria[c])),
+      h("div", { class: "txt" }, h("div", { class: "t" }, c, v ? h("small", {}, `${pct} %`) : ""), h("span", { class: "barra" }, h("i", { style: `width:${(v / mayor) * 100}%` }))),
+      h("div", { class: "v num" }, v ? pesos(v) : "Sin gastos"));
   })));
-
-  out.append(h("h2", { class: "sec" }, "Cuentas", socia ? h("a", { class: "ver", href: "#/plata" }, "Ver Plata") : ""));
-  out.append(h("div", { class: "cuentas-tira" }, cuentas.map((c) => h("a", { class: "c-tira" + (c.congelada ? " fria" : ""), href: socia ? "#/plata" : undefined },
-    marca(c.clave, 38), h("span", { class: "k" }, c.nombre), h("span", { class: "v num" }, pesos(c.saldo))))));
   return out;
-}
-
-function chev() {
-  const s = icon("right");
-  s.classList.add("chev");
-  return s;
 }
 
 function filaCuenta(c: Cuenta, editable: boolean) {

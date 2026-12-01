@@ -1,7 +1,7 @@
 // Movimientos del mes contable como un hilo de chat por día: cada registro es
 // el mensaje que antes se mandaba al grupo (quién, valor, categoría, cuenta,
 // foto y si ya apareció en el banco).
-import { h, api, pesos, selectorMes, fechaLarga, sheet, empty, nombreMes, toast, tile } from "./lib";
+import { h, api, pesos, selectorMes, fechaLarga, sheet, empty, nombreMes, toast, tile, pestanasMes } from "./lib";
 import { icon, estiloTipo, marca } from "./icons";
 import { state, refrescar, esSocia } from "./state";
 
@@ -38,12 +38,10 @@ export async function vistaMovimientos(root: HTMLElement) {
   } catch { /* sin cruce todavía: no se marca nada */ }
 
   const cuerpo = h("div", { class: "hilo" });
-  const cuenta = h("span", { class: "pildora clara" });
   const chips = h("div", { class: "filtros", role: "group", "aria-label": "Filtrar movimientos" });
 
   const pintar = () => {
     const vis = lista.filter((m) => pasa[filtro](m));
-    cuenta.textContent = String(vis.length);
     chips.querySelectorAll("button").forEach((b) => b.setAttribute("aria-pressed", String((b as HTMLElement).dataset.v === filtro)));
     if (!vis.length) {
       cuerpo.replaceChildren(h("div", { class: "group" }, filtro === "sinfoto"
@@ -64,9 +62,9 @@ export async function vistaMovimientos(root: HTMLElement) {
 
   root.replaceChildren(
     h("header", { class: "head" },
-      h("div", {}, h("p", { class: "sub" }, nombreMes(state.mes)), h("h1", {}, "Movimientos")),
-      h("div", { class: "head-der" }, cuenta, selectorMes(state.mes, (m) => { state.mes = m; refrescar(); }, state.cat!.hoy.slice(0, 7)))),
-    chips, cuerpo);
+      h("div", {}, h("p", { class: "sub" }, "Movimientos"), h("h1", {}, nombreMes(state.mes).split(" ")[0])),
+      h("div", { class: "head-der" }, selectorMes(state.mes, (m) => { state.mes = m; refrescar(); }, state.cat!.hoy.slice(0, 7)))),
+    pestanasMes("movimientos"), chips, cuerpo);
   pintar();
 }
 
