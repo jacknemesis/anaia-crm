@@ -813,3 +813,64 @@ h2.sec .ver { font-size: 13px; font-weight: 600; color: var(--gold-dark); text-d
   .month span { display: none; }
   .month { gap: 2px; }
 }
+
+/* =====================================================================
+   Cuarta capa (1-dic-2026): sin negro como superficie.
+   Marfil y blanco para las tarjetas grandes, dorado rico (#946318 en
+   adelante: texto blanco con contraste AA) para la acción principal y
+   dorado suave (#F5EBD3) para lo seleccionado. La tinta casi negra queda
+   solo en el texto. El visor de la cámara sigue oscuro: es una cámara.
+   ===================================================================== */
+:root {
+  --oro-a: #A9731F; --oro-b: #8C5C16; --oro-base: #6B4510; --marfil: #FBF4E3; --oro-suave: #F5EBD3; --oro-texto: #7A5214;
+}
+
+/* Tarjeta grande (Mes y Plata) */
+.oscura { color: var(--ink); background: radial-gradient(110% 90% at 90% 0%, #F8EACB 0%, transparent 62%), linear-gradient(165deg, #FFFFFF 0%, var(--marfil) 100%);
+  box-shadow: 0 0 0 1px rgba(176,122,44,.2), 0 1px 0 #fff inset, 0 22px 36px -24px rgba(110,72,18,.45); }
+.oscura::after { background: radial-gradient(closest-side, rgba(176,122,44,.14), transparent); }
+.oscura::before { background: linear-gradient(90deg, transparent, var(--gold), transparent); }
+.oscura .et { color: var(--ink-2); }
+.oscura .grande { color: var(--ink); }
+.oscura .grande.neg { color: var(--bad); }
+.oscura .tres { border-top-color: rgba(28,25,23,.09); }
+.oscura .tres > div + div { border-left-color: rgba(28,25,23,.09); }
+.oscura .tres span { color: var(--muted); }
+.oscura .tres b { color: var(--ink); }
+.oscura .flujo .entra { background: linear-gradient(90deg, #CFC8BC, #B5ADA1); }
+.oscura .flujo .sale { background: linear-gradient(90deg, #B07A2C, #E2BB7A); }
+.barra-total i { box-shadow: inset 0 0 0 1px rgba(28,25,23,.08); }
+.estado { color: #2F7D57; }
+.estado i { background: #2F9A68; box-shadow: 0 0 0 3px rgba(47,154,104,.2); }
+.estado.mal { color: var(--bad); } .estado.mal i { background: var(--bad); box-shadow: 0 0 0 3px rgba(180,65,47,.18); }
+
+/* Tarjetas de las socias en el reporte */
+.socia { background: linear-gradient(165deg, #FFFFFF, var(--marfil)); box-shadow: inset 0 0 0 1px rgba(176,122,44,.28); }
+.socia span { color: var(--ink-2); }
+.socia b { color: var(--ink); }
+
+/* Acción principal: dorado */
+.pill.primary, .pill.dark, .btn2.negro { color: #fff; background: linear-gradient(165deg, var(--oro-a), var(--oro-b));
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.28), inset 0 -3px 0 var(--oro-base), 0 14px 22px -12px rgba(110,72,18,.7); }
+.pill.primary:hover, .pill.dark:hover { background: linear-gradient(165deg, #B27A25, #94601A); }
+.pill.primary svg, .btn2.negro svg { color: #fff; }
+.tabbar .add, .tabbar .add[aria-current] { color: #fff; background: linear-gradient(165deg, var(--oro-a), var(--oro-b));
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.3), inset 0 -3px 0 var(--oro-base), 0 0 0 4px var(--paper), 0 14px 22px -8px rgba(110,72,18,.6); }
+.pildora { background: var(--oro-suave); color: var(--ink); box-shadow: inset 0 0 0 1px rgba(176,122,44,.3); }
+.pildora svg { color: var(--oro-texto); }
+
+/* Lo seleccionado: dorado suave con texto e ícono oscuros */
+.tabbar button[aria-current="page"] { background: var(--oro-suave); color: var(--ink); box-shadow: inset 0 -3px 0 var(--gold); }
+.tabbar button[aria-current="page"] svg { color: var(--oro-texto); }
+.filtros button[aria-pressed="true"], .seg button[aria-pressed="true"], .opcion[aria-pressed="true"], .c6[aria-pressed="true"],
+.seg2 [aria-current="page"], .seg2 [aria-pressed="true"] { background: var(--oro-suave); color: var(--ink); box-shadow: inset 0 0 0 1px rgba(176,122,44,.35), inset 0 -3px 0 var(--gold); }
+.c6[aria-pressed="true"] svg { color: var(--oro-texto); }
+.opcion[aria-pressed="true"] .marca { box-shadow: 0 0 0 1px rgba(28,25,23,.12); }
+
+/* Íconos de categoría y de sección: marfil con dorado oscuro */
+.ico.noche, .ico.mint, .ico.sky, .ico.lav, .ico.peach { background: linear-gradient(165deg, #FFF9EA 0%, #F1DFB2 100%); color: var(--oro-texto);
+  box-shadow: inset 0 1px 0 #fff, 0 0 0 1px rgba(176,122,44,.25), 0 6px 12px -6px rgba(176,122,44,.45); }
+.ico.mint { background: linear-gradient(165deg, #EDF6F0 0%, #CFE5D8 100%); color: var(--good); box-shadow: inset 0 1px 0 #fff, 0 0 0 1px rgba(47,125,87,.2), 0 6px 12px -6px rgba(47,125,87,.4); }
+.avatar { background: linear-gradient(165deg, #FFF9EA, #F1DFB2); color: var(--oro-texto); box-shadow: inset 0 1px 0 #fff, 0 0 0 1px rgba(176,122,44,.25); }
+.toast { background: #FFF9EA; color: var(--ink); box-shadow: 0 0 0 1px rgba(176,122,44,.35), 0 14px 30px rgba(110,72,18,.25); }
+.toast.err { background: #FBE3DC; color: #7A2A1C; }

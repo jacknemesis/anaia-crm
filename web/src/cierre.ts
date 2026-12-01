@@ -235,13 +235,13 @@ async function dibujar(cv: HTMLCanvasElement, v: any, disponible: boolean) {
   const gap = 28, cw = (W - 2 * M - gap) / Math.max(1, reps.length), ch = disponible ? 250 : 200;
   reps.forEach((rp, i) => {
     const cx = M + i * (cw + gap);
-    x.fillStyle = "#1C1917"; redondo(x, cx, y, cw, ch, 28); x.fill();
-    x.textAlign = "left"; x.fillStyle = "#E2BB7A"; x.font = "700 30px Inter"; x.fillText(rp.socia.nombre, cx + 30, y + 56);
-    x.fillStyle = "#A8A29E"; x.font = "500 24px Inter"; x.fillText(rp.socia.pct_bp ? pct(rp.socia.pct_bp) : "", cx + 30, y + 92);
-    x.fillStyle = "#F4F2EE"; x.font = "700 50px Inter"; x.fillText(pesos(rp.monto), cx + 30, y + 160);
+    x.fillStyle = "#FBF4E3"; redondo(x, cx, y, cw, ch, 28); x.fill(); x.strokeStyle = "rgba(176,122,44,.45)"; x.lineWidth = 2; x.stroke();
+    x.textAlign = "left"; x.fillStyle = "#8A5F22"; x.font = "700 30px Inter"; x.fillText(rp.socia.nombre, cx + 30, y + 56);
+    x.fillStyle = "#7A736D"; x.font = "500 24px Inter"; x.fillText(rp.socia.pct_bp ? pct(rp.socia.pct_bp) : "", cx + 30, y + 92);
+    x.fillStyle = ink; x.font = "700 50px Inter"; x.fillText(pesos(rp.monto), cx + 30, y + 160);
     if (disponible) {
       const b = state.cat!.bolsillos.find((bb) => bb.socio_id === rp.socia.id);
-      if (b) { x.fillStyle = "#A8A29E"; x.font = "500 23px Inter"; x.fillText(`Disponible hoy: ${pesos(b.saldo)}`, cx + 30, y + 210); }
+      if (b) { x.fillStyle = "#7A736D"; x.font = "500 23px Inter"; x.fillText(`Disponible hoy: ${pesos(b.saldo)}`, cx + 30, y + 210); }
     }
   });
   y += ch + 24;
