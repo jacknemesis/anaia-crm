@@ -16,11 +16,18 @@ services:
       test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1"]
       interval: 5s
       retries: 20
+  # El volumen de comprobantes nace a nombre de root y la app corre como nonroot
+  # (uid 65532): sin esto no puede guardar ninguna foto ("permission denied").
+  permisos:
+    image: busybox:1.36
+    command: ["chown", "-R", "65532:65532", "/data/comprobantes"]
+    volumes: [comprobantes:/data/comprobantes]
+    restart: "no"
   app:
     build: { context: .., dockerfile: deploy/Dockerfile }
     image: anaia-crm:latest
     restart: unless-stopped
-    depends_on: { db: { condition: service_healthy } }
+    depends_on: { db: { condition: service_healthy }, permisos: { condition: service_completed_successfully } }
     environment:
       ANAIA_DB_DSN: anaia:${MYSQL_PASSWORD}@tcp(db:3306)/anaia
       ANAIA_PIN_INICIAL: ${ANAIA_PIN_INICIAL:-}
