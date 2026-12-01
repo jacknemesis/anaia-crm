@@ -1,6 +1,6 @@
 // Plata: dónde está la plata y de quién es. Las dos preguntas que Jessica se
 // hace cuando cuadra. Solo lee el resumen; no cambia ningún cálculo.
-import { h, api, pesos, fechaLarga } from "./lib";
+import { h, api, pesos, fechaLarga, fechaCorta } from "./lib";
 import { icon, marca, tonoBolsillo } from "./icons";
 import { state } from "./state";
 import { anotarSaldo } from "./inicio";
@@ -20,7 +20,7 @@ function filaCuenta(c: Cuenta) {
   const sub = c.congelada ? "Congelada: no se mueve"
     : c.tipo === "datafono" ? "Por liquidar a Bold"
     : c.saldo_real === null ? "Sin saldo real anotado"
-    : dif === 0 ? `Cuadra con el real (${c.fecha_real?.slice(5).replace("-", "/")})`
+    : dif === 0 ? `Cuadra con el real del ${fechaCorta(c.fecha_real)}`
     : `${dif > 0 ? "Sobran" : "Faltan"} ${pesos(Math.abs(dif))} frente al real`;
   return h("button", { class: "r-cuenta", onclick: () => anotarSaldo(c) },
     marca(c.clave, 44),

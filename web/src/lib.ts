@@ -58,6 +58,12 @@ export function fechaLarga(f: string): string {
   return s.charAt(0).toUpperCase() + s.slice(1);
 }
 export const mesDe = (fecha: string) => fecha.slice(0, 7);
+/** "2026-12-01" → "1 dic". */
+export function fechaCorta(f?: string): string {
+  if (!f) return "";
+  const [, m, d] = f.split("-").map(Number);
+  return `${d} ${meses[m - 1].slice(0, 3)}`;
+}
 
 /** Convierte lo que se escribe ("350.000", "350000") en número. */
 export function leerPesos(v: string): number {

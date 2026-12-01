@@ -1,5 +1,5 @@
 // Inicio: saldo vivo de las tres cuentas, cuadre con los bolsillos, el mes y las alertas.
-import { h, api, pesos, tile, selectorMes, nombreMes, sheet, inputPesos, leerPesos, toast, fechaLarga, pestanasMes } from "./lib";
+import { h, api, pesos, tile, selectorMes, nombreMes, sheet, inputPesos, leerPesos, toast, fechaLarga, pestanasMes, fechaCorta } from "./lib";
 import { icon, marca, iconoCategoria } from "./icons";
 import { state, esSocia, refrescar, Cuenta } from "./state";
 
@@ -86,7 +86,7 @@ function frag(r: any, socia: boolean) {
 
 function filaCuenta(c: Cuenta, editable: boolean) {
   const dif = c.saldo_real !== null ? c.saldo_real - c.saldo : 0;
-  const sub = c.congelada ? "Congelada: no se mueve" : c.tipo === "datafono" ? "Ventas por liquidar a la cuenta Bold" : c.saldo_real === null ? "Sin saldo real anotado" : dif === 0 ? `Cuadra con el saldo real del ${c.fecha_real}` : `${dif > 0 ? "Sobran" : "Faltan"} ${pesos(Math.abs(dif))} frente al real`;
+  const sub = c.congelada ? "Congelada: no se mueve" : c.tipo === "datafono" ? "Ventas por liquidar a la cuenta Bold" : c.saldo_real === null ? "Sin saldo real anotado" : dif === 0 ? `Cuadra con el saldo real del ${fechaCorta(c.fecha_real)}` : `${dif > 0 ? "Sobran" : "Faltan"} ${pesos(Math.abs(dif))} frente al real`;
   const kids = [marca(c.clave, 44), h("div", { class: "txt" }, h("div", { class: "t" }, c.nombre), h("div", { class: "s" + (dif ? " neg" : "") }, sub)),
     h("div", { class: "v" }, pesos(c.saldo)), editable ? chev() : ""];
   if (!editable) return h("div", { class: "row" }, kids);
