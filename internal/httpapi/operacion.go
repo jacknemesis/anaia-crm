@@ -197,13 +197,14 @@ func (s *Server) resolverLinea(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) activarPIN(w http.ResponseWriter, r *http.Request) {
 	var in struct {
-		Activo bool `json:"activo"`
+		Activo bool   `json:"activo"`
+		PIN    string `json:"pin"` // el de quien lo enciende o apaga
 	}
 	if err := decode(r, &in); err != nil {
 		failErr(w, err)
 		return
 	}
-	if err := s.st.ActivarPIN(r.Context(), in.Activo); err != nil {
+	if err := s.st.ActivarPIN(r.Context(), in.Activo, usuario(r).ID, in.PIN); err != nil {
 		failErr(w, err)
 		return
 	}

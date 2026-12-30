@@ -32,7 +32,12 @@ type Server struct {
 	alertasToken string
 	loc         *time.Location
 	lector      *lector.Lector
+	dominio     string // dominio propio (crm.anaiaspa.com); vacío = sin dominio
+	soloDominio bool   // manda las demás direcciones al dominio propio
 }
+
+// SetDominio fija el dominio propio y si las demás direcciones van hacia él.
+func (s *Server) SetDominio(d string, solo bool) { s.dominio, s.soloDominio = strings.ToLower(d), solo }
 
 func (s *Server) SetLector(l *lector.Lector) { s.lector = l }
 
@@ -99,7 +104,7 @@ func (s *Server) Handler() http.Handler {
 	h("PUT /api/ajustes/usuarios/{id}", socias, s.actualizarUsuario)
 
 	mux.Handle("/", s.static())
-	return logRequests(securityHeaders(mux))
+	return logRequests(s.soloHTTPS(securityHeaders(mux)))
 }
 
 // ---------- utilidades ----------
@@ -113,7 +118,13 @@ func writeJSON(w http.ResponseWriter, code int, v any) {
 func fail(w http.ResponseWriter, code int, msg string) { writeJSON(w, code, map[string]string{"error": msg}) }
 
 func failErr(w http.ResponseWriter, err error) {
+	var bloqueado store.ErrBloqueado
 	switch {
+	case errors.As(err, &bloqueado):
+		w.Header().Set("Retry-After", strconv.Itoa(int(bloqueado.Falta.Seconds())+1))
+		fail(w, http.StatusTooManyRequests, err.Error())
+	case errors.Is(err, store.ErrPINIncorrecto), errors.Is(err, store.ErrPINViejo):
+		fail(w, http.StatusForbidden, err.Error())
 	case errors.Is(err, store.ErrNoAutorizado):
 		fail(w, http.StatusUnauthorized, err.Error())
 	case errors.Is(err, store.ErrMesCerrado):
@@ -168,6 +179,27 @@ func securityHeaders(next http.Handler) http.Handler {
 	})
 }
 
+// soloHTTPS manda a https lo que llega sin cifrar al dominio propio. Quien pone
+// X-Forwarded-Proto es el Caddy de la VM (dominio propio) o el de LookerHost.
+func (s *Server) soloHTTPS(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if s.dominio == "" || r.URL.Path == "/healthz" || r.URL.Path == "/api/alertas/correo" {
+			next.ServeHTTP(w, r)
+			return
+		}
+		propio := strings.EqualFold(r.Host, s.dominio)
+		cifrado := r.Header.Get("X-Forwarded-Proto") == "https"
+		if (propio && !cifrado) || (!propio && s.soloDominio) {
+			http.Redirect(w, r, "https://"+s.dominio+r.URL.RequestURI(), http.StatusTemporaryRedirect)
+			return
+		}
+		if propio {
+			w.Header().Set("Strict-Transport-Security", "max-age=31536000")
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
 func logRequests(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		t := time.Now()
@@ -181,6 +213,15 @@ func logRequests(next http.Handler) http.Handler {
 // ---------- sesión ----------
 
 const cookie = "anaia_sesion"
+
+// sesion devuelve el token de la sesión que hace la petición.
+func sesion(r *http.Request) string {
+	c, err := r.Cookie(cookie)
+	if err != nil {
+		return ""
+	}
+	return c.Value
+}
 
 func (s *Server) auth(roles []string, next http.HandlerFunc) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -233,11 +274,9 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	conPIN := s.requierePIN(r.Context())
-	if conPIN {
-		time.Sleep(300 * time.Millisecond) // frena intentos de adivinar el PIN
-	}
 	tok, u, err := s.st.Login(r.Context(), in.UsuarioID, in.PIN, conPIN)
 	if err != nil {
+		slog.Warn("entrada rechazada", "usuario", in.UsuarioID, "motivo", err)
 		failErr(w, err)
 		return
 	}
@@ -743,18 +782,6 @@ func (s *Server) saldosIniciales(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]bool{"ok": true})
 }
 
-func validarPIN(pin string) error {
-	if len(pin) < 4 || len(pin) > 8 {
-		return errors.New("el PIN debe tener entre 4 y 8 dígitos")
-	}
-	for _, c := range pin {
-		if c < '0' || c > '9' {
-			return errors.New("el PIN solo lleva números")
-		}
-	}
-	return nil
-}
-
 func (s *Server) crearUsuario(w http.ResponseWriter, r *http.Request) {
 	var in struct{ Nombre, Rol, PIN string }
 	if err := decode(r, &in); err != nil {
@@ -763,10 +790,6 @@ func (s *Server) crearUsuario(w http.ResponseWriter, r *http.Request) {
 	}
 	if in.Rol != "socia" && in.Rol != "staff" && in.Rol != "turno" {
 		fail(w, 400, "rol inválido")
-		return
-	}
-	if err := validarPIN(in.PIN); err != nil {
-		failErr(w, err)
 		return
 	}
 	if err := s.st.CrearUsuario(r.Context(), strings.TrimSpace(in.Nombre), in.Rol, in.PIN); err != nil {
@@ -786,17 +809,11 @@ func (s *Server) actualizarUsuario(w http.ResponseWriter, r *http.Request) {
 		failErr(w, err)
 		return
 	}
-	if in.PIN != "" {
-		if err := validarPIN(in.PIN); err != nil {
-			failErr(w, err)
-			return
-		}
-	}
 	if in.Activo != nil && !*in.Activo && id == usuario(r).ID {
 		fail(w, 400, "no puedes desactivar tu propio usuario")
 		return
 	}
-	if err := s.st.ActualizarUsuario(r.Context(), id, in.PIN, in.Activo); err != nil {
+	if err := s.st.ActualizarUsuario(r.Context(), id, in.PIN, in.Activo, sesion(r)); err != nil {
 		failErr(w, err)
 		return
 	}

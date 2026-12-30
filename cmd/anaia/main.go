@@ -55,6 +55,7 @@ func main() {
 		os.Getenv("ANAIA_ALERTAS_TOKEN"))
 	// Lectura de comprobantes con IA: solo si el servidor tiene la clave.
 	api.SetLector(lector.New(os.Getenv("ANTHROPIC_API_KEY")))
+	api.SetDominio(os.Getenv("ANAIA_DOMINIO"), env("ANAIA_SOLO_DOMINIO", "false") == "true")
 	srv := &http.Server{Addr: env("ANAIA_ADDR", ":8080"), Handler: api.Handler(), ReadHeaderTimeout: 10 * time.Second}
 	go func() {
 		<-ctx.Done()

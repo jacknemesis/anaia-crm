@@ -33,10 +33,27 @@ services:
       ANAIA_PIN_INICIAL: ${ANAIA_PIN_INICIAL:-}
       ANAIA_COOKIE_SECURE: ${ANAIA_COOKIE_SECURE:-true}
       ANAIA_REQUIERE_PIN: ${ANAIA_REQUIERE_PIN:-false}
+      ANAIA_DOMINIO: ${ANAIA_DOMINIO:-crm.anaiaspa.com}
+      # true: la dirección vieja de LookerHost redirige al dominio propio.
+      ANAIA_SOLO_DOMINIO: ${ANAIA_SOLO_DOMINIO:-false}
       # Lectura de comprobantes con IA (opcional): la clave va en /opt/anaia/.env.
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
     volumes: [comprobantes:/data/comprobantes]
     ports: ["${ANAIA_PORT:-8080}:8080"]
+  # Certificado del dominio propio: LookerHost pasa el 443 sin abrirlo, así que
+  # lo emite y renueva este Caddy. Va sin archivo de configuración porque Jenkins
+  # corre en un contenedor y sus rutas no existen en el host de Docker.
+  # Apagado hasta que /opt/anaia/.env tenga COMPOSE_PROFILES=dominio (con el DNS ya
+  # apuntado: si no, Let's Encrypt rechaza los intentos y luego los limita).
+  borde:
+    profiles: [dominio]
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on: [app]
+    command: ["caddy", "reverse-proxy", "--from", "${ANAIA_DOMINIO:-crm.anaiaspa.com}", "--to", "app:8080"]
+    volumes: [caddy:/data]
+    ports: ["443:443"]
 volumes:
   db:
   comprobantes:
+  caddy:

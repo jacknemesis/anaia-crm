@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"strings"
 	"time"
 
 	"github.com/jacknemesis/anaia-crm/internal/contable"
@@ -196,36 +195,3 @@ func (s *Store) CierresDia(ctx context.Context, limite int) ([]CierreDia, error)
 	return out, rows.Err()
 }
 
-// ---------- PIN ----------
-
-func (s *Store) RequierePIN(ctx context.Context) bool {
-	var v string
-	s.DB.QueryRowContext(ctx, `SELECT valor FROM config WHERE clave='requiere_pin'`).Scan(&v)
-	return v == "true"
-}
-
-// ActivarPIN enciende o apaga el PIN. Para encenderlo, todas las personas
-// activas deben tener un PIN propio puesto desde Ajustes.
-func (s *Store) ActivarPIN(ctx context.Context, activo bool) error {
-	if activo {
-		var faltan []string
-		rows, err := s.DB.QueryContext(ctx, `SELECT nombre FROM usuario WHERE activo AND NOT pin_definido ORDER BY nombre`)
-		if err != nil {
-			return err
-		}
-		for rows.Next() {
-			var n string
-			rows.Scan(&n)
-			faltan = append(faltan, n)
-		}
-		rows.Close()
-		if len(faltan) > 0 {
-			return fmt.Errorf("antes de pedir PIN, ponle uno a: %s", strings.Join(faltan, ", "))
-		}
-	}
-	v := "false"
-	if activo {
-		v = "true"
-	}
-	return s.GuardarConfig(ctx, "requiere_pin", v)
-}

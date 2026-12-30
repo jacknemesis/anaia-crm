@@ -2,9 +2,7 @@ package store
 
 import (
 	"context"
-	"crypto/rand"
 	"database/sql"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -13,7 +11,6 @@ import (
 	"time"
 
 	"github.com/jacknemesis/anaia-crm/internal/contable"
-	"golang.org/x/crypto/bcrypt"
 )
 
 var (
@@ -37,7 +34,8 @@ type Usuario struct {
 func (u Usuario) EsSocia() bool { return u.Rol == "socia" }
 
 func (s *Store) Usuarios(ctx context.Context, soloActivos bool) ([]Usuario, error) {
-	q := `SELECT id,nombre,rol,activo,pin_definido FROM usuario`
+	q := `SELECT id,nombre,rol,activo,pin_definido AND COALESCE(pin_seguro,FALSE)
+		FROM usuario LEFT JOIN acceso_usuario ON usuario_id=id`
 	if soloActivos {
 		q += ` WHERE activo`
 	}
@@ -57,27 +55,10 @@ func (s *Store) Usuarios(ctx context.Context, soloActivos bool) ([]Usuario, erro
 	return out, rows.Err()
 }
 
-// Login abre una sesión. Con conPIN=false basta elegir el usuario (modo
-// temporal pedido por la dueña; se vuelve a exigir con ANAIA_REQUIERE_PIN=true).
-func (s *Store) Login(ctx context.Context, usuarioID int64, pin string, conPIN bool) (string, Usuario, error) {
-	var u Usuario
-	var hash string
-	err := s.DB.QueryRowContext(ctx, `SELECT id,nombre,rol,activo,pin_hash FROM usuario WHERE id=? AND activo`, usuarioID).
-		Scan(&u.ID, &u.Nombre, &u.Rol, &u.Activo, &hash)
-	if err != nil || (conPIN && bcrypt.CompareHashAndPassword([]byte(hash), []byte(pin)) != nil) {
-		return "", u, ErrNoAutorizado
-	}
-	b := make([]byte, 32)
-	rand.Read(b)
-	tok := hex.EncodeToString(b)
-	_, err = s.DB.ExecContext(ctx, `INSERT INTO sesion(token,usuario_id,expira_en) VALUES (?,?,?)`, tok, u.ID, time.Now().Add(30*24*time.Hour))
-	return tok, u, err
-}
-
 func (s *Store) UsuarioPorToken(ctx context.Context, tok string) (Usuario, error) {
 	var u Usuario
 	err := s.DB.QueryRowContext(ctx, `SELECT u.id,u.nombre,u.rol,u.activo FROM sesion s JOIN usuario u ON u.id=s.usuario_id
-		WHERE s.token=? AND s.expira_en>NOW() AND u.activo`, tok).Scan(&u.ID, &u.Nombre, &u.Rol, &u.Activo)
+		WHERE s.token=? AND s.expira_en>? AND u.activo`, tok, time.Now()).Scan(&u.ID, &u.Nombre, &u.Rol, &u.Activo)
 	if err != nil {
 		return u, ErrNoAutorizado
 	}
@@ -87,36 +68,6 @@ func (s *Store) UsuarioPorToken(ctx context.Context, tok string) (Usuario, error
 func (s *Store) Logout(ctx context.Context, tok string) error {
 	_, err := s.DB.ExecContext(ctx, `DELETE FROM sesion WHERE token=?`, tok)
 	return err
-}
-
-func (s *Store) CrearUsuario(ctx context.Context, nombre, rol, pin string) error {
-	hash, err := bcrypt.GenerateFromPassword([]byte(pin), bcrypt.DefaultCost)
-	if err != nil {
-		return err
-	}
-	_, err = s.DB.ExecContext(ctx, `INSERT INTO usuario(nombre,rol,pin_hash,pin_definido) VALUES (?,?,?,TRUE)`, nombre, rol, hash)
-	return err
-}
-
-func (s *Store) ActualizarUsuario(ctx context.Context, id int64, pin string, activo *bool) error {
-	if pin != "" {
-		hash, err := bcrypt.GenerateFromPassword([]byte(pin), bcrypt.DefaultCost)
-		if err != nil {
-			return err
-		}
-		if _, err := s.DB.ExecContext(ctx, `UPDATE usuario SET pin_hash=?, pin_definido=TRUE WHERE id=?`, hash, id); err != nil {
-			return err
-		}
-	}
-	if activo != nil {
-		if _, err := s.DB.ExecContext(ctx, `UPDATE usuario SET activo=? WHERE id=?`, *activo, id); err != nil {
-			return err
-		}
-		if !*activo {
-			s.DB.ExecContext(ctx, `DELETE FROM sesion WHERE usuario_id=?`, id)
-		}
-	}
-	return nil
 }
 
 // ---------- catálogo ----------

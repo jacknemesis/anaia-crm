@@ -145,7 +145,7 @@ function editarCategoria(c?: Categoria) {
 function editarUsuario(u?: any) {
   const nombre = h("input", { id: "u-n", placeholder: "Nombre", value: u?.nombre ?? "", disabled: !!u });
   const rol = h("select", { id: "u-r", disabled: !!u }, [["turno", "Turno"], ["staff", "Planta"], ["socia", "Socia"]].map(([v, t]) => h("option", { value: v, selected: u?.rol === v }, t)));
-  const pin = h("input", { id: "u-p", inputmode: "numeric", type: "password", autocomplete: "new-password", maxlength: 8, placeholder: u ? "Sin cambio" : "4 a 8 números" });
+  const pin = h("input", { id: "u-p", inputmode: "numeric", type: "password", autocomplete: "new-password", maxlength: 8, placeholder: u ? "Sin cambio" : "6 a 8 números" });
   const activo = h("input", { type: "checkbox", class: "toggle", id: "u-a", role: "switch", checked: u ? u.activo : true });
   let close = () => {};
   const form = h("form", { class: "stack-gap", onsubmit: async (e: Event) => {
@@ -170,18 +170,39 @@ function seccionPIN(a: any) {
   const activo = a.config.requiere_pin === "true";
   const sinPin = a.usuarios.filter((u: any) => u.activo && !u.pin_definido).map((u: any) => u.nombre);
   const sw = h("input", { type: "checkbox", class: "toggle", id: "pin-on", role: "switch", checked: activo });
-  sw.addEventListener("change", async () => {
-    try {
-      await api("PUT", "/api/ajustes/pin", { activo: sw.checked });
-      toast(sw.checked ? "Desde ahora se entra con PIN" : "PIN apagado: se entra tocando el nombre");
-      refrescar();
-    } catch (e: any) { sw.checked = !sw.checked; toast(e.message, true); }
+  sw.addEventListener("change", () => {
+    const encender = sw.checked;
+    sw.checked = activo; // cambia solo cuando el servidor lo confirma
+    if (encender && sinPin.length) return toast(`Primero ponle PIN a: ${sinPin.join(", ")}`, true);
+    confirmarPIN(encender);
   });
   return h("div", {},
     h("div", { class: "group" }, h("div", { class: "field" }, h("label", { for: "pin-on" }, "Pedir PIN al entrar"), sw)),
     h("p", { class: activo ? "foot" : "foot neg" }, activo
-      ? "Cada persona entra con su PIN de 4 a 8 números."
+      ? "Cada persona entra con su PIN de 6 a 8 números. Tras 5 intentos fallidos, su entrada se bloquea 15 minutos."
       : sinPin.length
-        ? `Sin PIN, cualquiera con el enlace entra como socia. Primero ponle PIN a: ${sinPin.join(", ")} (toca cada nombre en Equipo).`
+        ? `Sin PIN, cualquiera con el enlace entra como socia. Primero ponle un PIN de 6 a 8 números a: ${sinPin.join(", ")} (toca cada nombre en Equipo).`
         : "Sin PIN, cualquiera con el enlace entra como socia. Enciéndelo antes de cargar datos reales."));
+}
+
+// Encender o apagar el PIN se confirma con el PIN propio.
+function confirmarPIN(encender: boolean) {
+  const pin = h("input", { id: "pin-c", inputmode: "numeric", type: "password", autocomplete: "off", maxlength: 8, placeholder: "6 a 8 números" });
+  let close = () => {};
+  const form = h("form", { class: "stack-gap", onsubmit: async (e: Event) => {
+    e.preventDefault();
+    try {
+      await api("PUT", "/api/ajustes/pin", { activo: encender, pin: pin.value });
+      close();
+      if (encender) return location.reload(); // todas las sesiones quedaron cerradas
+      toast("PIN apagado: se entra tocando el nombre");
+      refrescar();
+    } catch (err: any) { pin.value = ""; toast(err.message, true); }
+  } },
+    h("div", { class: "group" }, h("div", { class: "field" }, h("label", { for: "pin-c" }, "Tu PIN"), pin)),
+    h("p", { class: "foot" }, encender
+      ? "Se cerrarán todas las sesiones abiertas, también la tuya. Cada persona vuelve a entrar con su PIN."
+      : "Sin PIN, cualquiera con el enlace entra como socia y ve toda la contabilidad."),
+    h("button", { class: "pill primary big", type: "submit" }, encender ? "Encender el PIN" : "Apagar el PIN"));
+  close = sheet(encender ? "Pedir PIN al entrar" : "Apagar el PIN", form);
 }

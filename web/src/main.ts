@@ -74,12 +74,12 @@ async function login() {
     const dots = h("div", { class: "dots", "aria-label": "PIN", "aria-live": "polite" });
     const ok = h("button", { type: "button", class: "pill primary", style: "margin:0 auto 18px;display:flex;min-width:160px", disabled: true, onclick: () => enviar() }, "Entrar");
     const pintar = () => {
-      dots.replaceChildren(...Array.from({ length: Math.max(4, valor.length) }, (_, i) => h("i", { class: i < valor.length ? "on" : "" })));
-      ok.disabled = valor.length < 4;
+      dots.replaceChildren(...Array.from({ length: Math.max(6, valor.length) }, (_, i) => h("i", { class: i < valor.length ? "on" : "" })));
+      ok.disabled = valor.length < 6;
     };
     const salir = () => { document.removeEventListener("keydown", teclado); elegir(); };
     const enviar = async () => {
-      if (valor.length < 4) return;
+      if (valor.length < 6) return;
       ok.disabled = true;
       try {
         await entrar(p, valor);
