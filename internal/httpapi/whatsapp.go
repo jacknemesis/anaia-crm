@@ -108,12 +108,17 @@ func (s *Server) SeguirWhatsApp(ctx context.Context) {
 	if s.whatsapp == "" {
 		return
 	}
+	_, ultimo, _ := s.st.WANuevos(ctx, 0)
 	for {
 		if err := s.traerWA(ctx); err != nil && ctx.Err() == nil {
 			slog.Warn("whatsapp: traer", "err", err)
 		}
 		if err := s.leerWA(ctx, time.Now().Add(-esperaLectura)); err != nil && ctx.Err() == nil {
 			slog.Warn("whatsapp: leer", "err", err)
+		}
+		if n, u, err := s.st.WANuevos(ctx, ultimo); err == nil && n > 0 {
+			ultimo = u
+			s.notificar(ctx, store.Aviso{Clave: fmt.Sprintf("grupo-%d", u), Tipo: "grupo", Titulo: contar(n, "gasto del grupo", "gastos del grupo") + " por revisar", Texto: "Llegó por WhatsApp.", Ruta: "conciliar", SoloSocias: true})
 		}
 		select {
 		case <-ctx.Done():

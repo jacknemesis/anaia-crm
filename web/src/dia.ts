@@ -61,18 +61,20 @@ export async function vistaDia(root: HTMLElement) {
   const bd = inputPesos({ id: "d-bd" });
   const cj = inputPesos({ id: "d-cj" });
   const citas = h("input", { id: "d-ci", inputmode: "numeric", placeholder: "0", maxlength: 3 });
-  const contado = inputPesos({ id: "d-co", placeholder: "Cuenta los billetes" });
+  const contado = inputPesos({ id: "d-co", placeholder: "$0" });
   const nota = h("textarea", { id: "d-no", maxlength: 300, placeholder: "Si la caja no cuadra, cuenta qué pasó" });
   const total = h("span", { class: "n num" });
   const esperado = h("span", { class: "n num" });
   const dif = h("span", { class: "n num" });
   const difLbl = h("span", {});
+  const cajaDif = h("div", { class: "group", hidden: true }, h("div", { class: "result" }, difLbl, dif));
   const ventasEf = h("span", {}, "+$0");
   const calc = () => {
     ventasEf.textContent = "+" + pesos(leerPesos(ef.value));
     total.textContent = pesos(leerPesos(ef.value) + leerPesos(bc.value) + leerPesos(bd.value));
     const e = d.saldo_inicial + leerPesos(ef.value) + d.entradas - d.total_salidas;
     esperado.textContent = pesos(e);
+    cajaDif.hidden = !contado.value;
     if (!contado.value) { dif.textContent = "—"; dif.className = "n num"; difLbl.textContent = "Diferencia"; return; }
     const x = leerPesos(contado.value) - e;
     dif.textContent = x === 0 ? "Cuadra" : pesos(Math.abs(x));
@@ -118,8 +120,8 @@ export async function vistaDia(root: HTMLElement) {
         h("div", { class: "s" }, x.tipo === "traslado" ? "Pasó a otra caja" : x.tipo === "gasto" ? "Gasto pagado en efectivo" : "Salió de caja")), h("div", { class: "v neg" }, "−" + pesos(x.monto)))),
       (d.detalle_entradas ?? []).map((x: any) => h("div", { class: "row plain" }, h("div", { class: "txt" }, h("div", { class: "t" }, x.descripcion), h("div", { class: "s" }, "Entró a caja")), h("div", { class: "v pos" }, "+" + pesos(x.monto)))),
       h("div", { class: "result" }, "Debería haber", esperado)),
-    h("div", { class: "group amount" }, contado, h("div", { class: "lbl" }, "Contado en caja")),
-    h("div", { class: "trio", style: "grid-template-columns:1fr" }, h("div", { class: "metric" }, h("div", { class: "k" }, difLbl), dif)),
+    h("div", { class: "group amount" }, contado, h("div", { class: "lbl" }, "Cuenta los billetes y escribe cuánto hay")),
+    cajaDif,
     h("div", { class: "group" }, h("div", { class: "field stack" }, h("label", { for: "d-no" }, "Nota"), nota)),
     enviar);
 

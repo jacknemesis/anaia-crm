@@ -13,7 +13,8 @@ const grupo = (t: string): Filtro =>
 export async function vistaMovimientos(root: HTMLElement) {
   const lista: any[] = await api("GET", `/api/movimientos?mes=${state.mes}`);
   const cuerpo = h("div", {});
-  const pintar = () => {
+  const pintar = (animar = false) => {
+    cuerpo.className = animar ? "entra" : "";
     const vis = lista.filter((m) => filtro === "todo" || grupo(m.tipo) === filtro);
     if (!vis.length) {
       cuerpo.replaceChildren(h("div", { class: "group" }, empty("list", "sky", "Nada registrado aquí", `No hay movimientos ${filtro === "todo" ? "" : "de este tipo "}en ${nombreMes(state.mes).toLowerCase()}.`)));
@@ -28,12 +29,12 @@ export async function vistaMovimientos(root: HTMLElement) {
   root.replaceChildren(
     h("header", { class: "head" }, h("div", {}, h("h1", {}, "Movimientos"), h("p", {}, "Por mes contable, no por fecha de pago")),
       selectorMes(state.mes, (m) => { state.mes = m; refrescar(); }, state.cat!.hoy.slice(0, 7))),
-    seg([["todo", "Todo"], ["ventas", "Ventas"], ["gastos", "Gastos"], ["otros", "Otros"]], filtro, (f) => { filtro = f; pintar(); }, "Filtrar movimientos"),
+    seg([["todo", "Todo"], ["ventas", "Ventas"], ["gastos", "Gastos"], ["otros", "Otros"]], filtro, (f) => { filtro = f; pintar(true); }, "Filtrar movimientos"),
     cuerpo);
   pintar();
 }
 
-function fila(m: any) {
+export function fila(m: any) {
   const [ic, col, nombre] = estiloTipo[m.tipo] ?? ["info", "sky", m.tipo];
   const titulo = m.descripcion || m.categoria || nombre;
   const sub = [m.categoria && m.descripcion ? m.categoria : nombre, m.cuenta || m.bolsillo, m.registrado_por].filter(Boolean).join(" · ");

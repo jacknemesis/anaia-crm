@@ -1,28 +1,28 @@
 // Bolsillos (utilidades por socia) y Ajustes (porcentajes, saldos de arranque,
 // categorías, usuarios). Solo socias.
-import { h, api, pesos, tile, toast, inputPesos, leerPesos, sheet, inputPIN, pinNuevo, plural, diaCorto, fechaLarga } from "./lib";
+import { h, api, pesos, cifra, tile, toast, inputPesos, leerPesos, sheet, inputPIN, pinNuevo, plural, diaCorto, fechaLarga, moverMes } from "./lib";
 import { icon, estiloBolsillo, estiloCuenta } from "./icons";
 import { state, refrescar, cargarCatalogo, Categoria } from "./state";
 import { seccionWhatsApp, seccionCorreo } from "./whatsapp";
+import { seccionCalendario } from "./agenda";
 
 export async function vistaBolsillos(root: HTMLElement) {
   const r = await api("GET", `/api/resumen?mes=${state.cat!.hoy.slice(0, 7)}`);
   const bols: any[] = r.bolsillos ?? [];
   const socias = bols.filter((b) => b.socio_id);
   const fondos = bols.filter((b) => !b.socio_id);
-  const fila = (b: any) => {
-    const [ic, col] = estiloBolsillo[b.clave] ?? ["pocket", "lav"];
-    return h("div", { class: "row" }, tile(ic, col), h("div", { class: "txt" }, h("div", { class: "t" }, b.nombre),
-      h("div", { class: "s" }, b.saldo < 0 ? "Anticipo: se cubre con el próximo reparto" : b.clave === "por_pagar" ? "Arriendo y sueldos causados en el cierre, sin pagar todavía" : b.clave === "sobrante" ? "Solo lo ves tú" : "Disponible")), h("div", { class: "v" + (b.saldo < 0 ? " neg" : "") }, pesos(b.saldo)));
-  };
+  const estilo = (b: any) => estiloBolsillo[b.clave] ?? ["pocket", "lav"];
+  const conPlata = fondos.filter((b) => b.saldo), vacios = fondos.filter((b) => !b.saldo);
+  const nota = (b: any) => b.saldo < 0 ? "Anticipo: se cubre con el próximo reparto" : b.clave === "por_pagar" ? "Arriendo y sueldos por pagar" : b.clave === "sobrante" ? "Solo lo ven las socias" : "";
   root.replaceChildren(
-    h("header", { class: "head" }, h("div", {}, h("h1", {}, "Bolsillos"), h("p", {}, "La plata asignada que sigue en las cuentas de Anaia"))),
-    h("h2", { class: "sec" }, "Utilidades de las socias", h("small", {}, "Disponible")),
-    h("div", { class: "group" }, socias.map(fila)),
-    h("p", { class: "foot" }, "Cada cierre suma el reparto del mes. Lo que se paga con Registrar → De un bolsillo lo resta."),
+    h("header", { class: "head" }, h("div", {}, h("h1", {}, "Bolsillos"), h("p", {}, "La plata que ya tiene dueño"))),
+    h("div", { class: "bols" }, socias.map((b) => h("section", { class: `bol ${estilo(b)[1]}` }, h("span", { class: "k" }, b.nombre.replace("Utilidades ", "")),
+      h("b", { class: b.saldo < 0 ? "neg" : "" }, cifra(b.saldo, `bol-${b.id}`)), h("small", {}, b.saldo < 0 ? "Anticipo del próximo reparto" : "Disponible")))),
     h("h2", { class: "sec" }, "Fondos"),
-    h("div", { class: "group" }, fondos.map(fila)),
-    h("p", { class: "foot" }, "Para pagar el diezmo, la deuda o usar la reinversión: Registrar → De un bolsillo."));
+    h("div", { class: "group" }, conPlata.map((b) => h("div", { class: "row" }, tile(...(estilo(b) as [string, string])),
+      h("div", { class: "txt" }, h("div", { class: "t" }, b.nombre), nota(b) ? h("div", { class: "s" }, nota(b)) : ""), h("div", { class: "v" + (b.saldo < 0 ? " neg" : "") }, cifra(b.saldo, `bol-${b.id}`)))),
+      vacios.length ? h("div", { class: "row plain" }, h("div", { class: "txt s larga" }, `En cero: ${vacios.map((b) => b.nombre).join(", ")}.`)) : ""),
+    h("p", { class: "foot" }, "Para usar esta plata: Registrar, De un bolsillo."));
 }
 
 // ---------- Ajustes: un menú y una sola cosa a la vez ----------
@@ -32,8 +32,9 @@ let subPintada = "";
 
 export async function vistaAjustes(root: HTMLElement) {
   const nada = () => null;
-  const [a, wa, correo, buzon] = await Promise.all([api("GET", "/api/ajustes"),
-    api("GET", "/api/whatsapp/estado").catch(nada), api("GET", "/api/correo").catch(nada), api("GET", "/api/buzon").catch(nada)]);
+  const hoy = state.cat!.hoy;
+  const [a, wa, correo, buzon, agenda] = await Promise.all([api("GET", "/api/ajustes"),
+    api("GET", "/api/whatsapp/estado").catch(nada), api("GET", "/api/correo").catch(nada), api("GET", "/api/buzon").catch(nada), api("GET", `/api/agenda?desde=${hoy}&hasta=${moverMes(hoy.slice(0, 7), 1)}-02`).catch(nada)]);
   const sub = location.hash.split("/")[2] ?? "";
   const activos = a.usuarios.filter((u: any) => u.activo).length;
   const cats = a.categorias.filter((c: Categoria) => c.activa).length;
@@ -49,6 +50,7 @@ export async function vistaAjustes(root: HTMLElement) {
     ]],
     ["Lo que llega solo", [
       { id: "banco", nombre: "Alertas del banco", ico: "bank", color: "sky", estado: buzon?.error ? "Hay que revisarlo" : buzon?.conectado ? "Conectado" : "Sin conectar", mal: !!buzon?.error, explica: "Los avisos de Bancolombia y Bold que llegan al Gmail del spa.", cuerpo: () => seccionBuzon(buzon) },
+      { id: "calendario", nombre: "Google Calendar", ico: "google", color: "rose", estado: agenda?.google.error ? "Hay que revisarlo" : agenda?.google.conectado ? "Conectado" : "Sin conectar", mal: !!agenda?.google.error, explica: "Las citas del calendario de Google, dentro de la Agenda.", cuerpo: () => seccionCalendario(agenda?.google ?? null) },
       { id: "whatsapp", nombre: "Grupo de WhatsApp", ico: "list", color: "mint", estado: wa?.estado === "conectado" ? grupo ?? "Falta elegir el grupo" : "Sin conectar", explica: "Los gastos y fotos que reportan en el grupo.", cuerpo: seccionWhatsApp },
       { id: "correo", nombre: "Correo de avisos", ico: "share", color: "lav", estado: correo?.conectado ? (correo.aviso ? "Aviso diario encendido" : "Conectado") : "Sin conectar", explica: "Un recordatorio por correo si quedan gastos por revisar.", cuerpo: seccionCorreo },
       { id: "ia", nombre: "Lectura con IA", ico: "eye", color: "butter", estado: state.cat!.lectura ? "Encendida" : "Apagada", explica: "Lee las capturas, los PDF y las fotos de recibos.", cuerpo: lecturaIA },

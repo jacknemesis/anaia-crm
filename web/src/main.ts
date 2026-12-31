@@ -1,5 +1,5 @@
 // Arranque: inicio de sesión con PIN, estructura (barra lateral / pestañas) y rutas.
-import { h, api, sheet, tile, toast, pinNuevo, moverLente } from "./lib";
+import { h, api, tile, toast, pinNuevo, moverLente, ondas, olvidarCifras } from "./lib";
 import { icon } from "./icons";
 import { state, cargarCatalogo, Usuario } from "./state";
 import { abrirRegistro } from "./registrar";
@@ -9,18 +9,23 @@ import { vistaDia } from "./dia";
 import { vistaConciliar } from "./conciliar";
 import { vistaCierre } from "./cierre";
 import { vistaBolsillos, vistaAjustes } from "./ajustes";
+import { vistaAgenda } from "./agenda";
+import { vistaAvisos, iniciarAvisos, detenerAvisos, soltarEquipo } from "./avisos";
 
 // Todos los días se usa lo primero; el mes y los ajustes, de vez en cuando.
-type Espacio = "" | "Bancos y caja" | "Utilidades" | "Sistema";
+type Espacio = "" | "oculto" | "Bancos y caja" | "Utilidades" | "Sistema";
 type Ruta = { id: string; nombre: string; ico: string; color: string; vista: (el: HTMLElement) => Promise<void>; roles: string[]; espacio: Espacio };
 const rutas: Ruta[] = [
   { id: "inicio", nombre: "Inicio", ico: "home", color: "peach", vista: vistaInicio, roles: ["socia"], espacio: "" },
   { id: "movimientos", nombre: "Movimientos", ico: "list", color: "sky", vista: vistaMovimientos, roles: ["socia"], espacio: "" },
+  { id: "agenda", nombre: "Agenda", ico: "calendar", color: "rose", vista: vistaAgenda, roles: ["socia", "staff", "turno"], espacio: "" },
+  { id: "avisos", nombre: "Avisos", ico: "bell", color: "butter", vista: vistaAvisos, roles: ["socia", "staff", "turno"], espacio: "" },
   { id: "conciliar", nombre: "Conciliar", ico: "bank", color: "sky", vista: vistaConciliar, roles: ["socia"], espacio: "Bancos y caja" },
   { id: "dia", nombre: "Cierre del día", ico: "cash", color: "mint", vista: vistaDia, roles: ["socia", "staff", "turno"], espacio: "Bancos y caja" },
   { id: "bolsillos", nombre: "Bolsillos", ico: "pocket", color: "lav", vista: vistaBolsillos, roles: ["socia"], espacio: "Utilidades" },
   { id: "cierre", nombre: "Cierre del mes", ico: "lock", color: "butter", vista: vistaCierre, roles: ["socia"], espacio: "Utilidades" },
   { id: "ajustes", nombre: "Ajustes", ico: "gear", color: "rose", vista: vistaAjustes, roles: ["socia"], espacio: "Sistema" },
+  { id: "mas", nombre: "Más", ico: "more", color: "lav", vista: vistaMas, roles: ["socia", "staff", "turno"], espacio: "oculto" },
 ];
 const viejas: Record<string, string> = { revisar: "conciliar" }; // la usan los correos de aviso
 
@@ -28,13 +33,27 @@ const root = document.getElementById("root")!;
 let main: HTMLElement;
 
 const visibles = () => rutas.filter((r) => r.roles.includes(state.user!.rol));
+const principales = () => visibles().filter((r) => (state.user!.rol === "socia" ? ["inicio", "movimientos", "conciliar"] : ["dia", "agenda", "avisos"]).includes(r.id));
 const rutaActual = () => {
   const pedida = location.hash.replace("#/", "").split("/")[0] || (state.user!.rol === "socia" ? "inicio" : "dia");
   const id = viejas[pedida] ?? pedida;
   return visibles().find((r) => r.id === id) ?? visibles()[0];
 };
 
+/** Lo que no cabe en el menú de abajo, en su propia pantalla. */
+async function vistaMas(el: HTMLElement) {
+  const u = state.user!, fijas = principales();
+  const resto = visibles().filter((r) => !fijas.includes(r) && r.id !== "mas");
+  el.replaceChildren(
+    h("header", { class: "head" }, h("div", {}, h("h1", {}, "Más"))),
+    h("div", { class: "mosaico" }, resto.map((r) => h("button", { onclick: () => (location.hash = `#/${r.id}`) }, tile(r.ico, r.color, true), r.nombre, r.id === "avisos" ? h("i", { class: "globito" }) : ""))),
+    h("div", { class: "group quien" }, h("button", { class: "row", onclick: salir }, h("span", { class: "avatar sm rose" }, u.nombre[0]),
+      h("div", { class: "txt t" }, u.nombre), h("span", { class: "si" }, "Salir"))));
+}
+
 async function salir() {
+  detenerAvisos();
+  await soltarEquipo();
   await api("POST", "/api/logout").catch(() => {});
   state.user = null;
   state.cat = null;
@@ -44,6 +63,8 @@ async function salir() {
 // ---------- inicio de sesión ----------
 
 async function login() {
+  detenerAvisos();
+  olvidarCifras();
   let personas: { id: number; nombre: string }[] = [];
   let requierePIN = true;
   try {
@@ -158,30 +179,27 @@ function shell() {
       const rs = vis.filter((r) => r.espacio === esp);
       if (!rs.length) return "";
       return [esp && u.rol === "socia" ? h("div", { class: "space-h" }, esp) : "",
-        rs.map((r) => h("button", { class: "nav", "data-ir": r.id, onclick: () => ir(r) }, tile(r.ico, r.color), r.nombre))];
+        rs.map((r) => h("button", { class: "nav", "data-ir": r.id, onclick: () => ir(r) }, tile(r.ico, r.color), r.nombre, r.id === "avisos" ? h("i", { class: "globito" }) : ""))];
     }),
     h("div", { class: "spacer" }),
     h("div", { class: "who" }, h("span", { class: "avatar sm rose" }, u.nombre[0]), u.nombre, h("button", { class: "pill sm", onclick: salir }, "Salir")));
 
-  const tab = (r: Ruta) => h("button", { "data-ir": r.id, onclick: () => ir(r) }, icon(r.ico), ({ dia: "Día" } as Record<string, string>)[r.id] ?? r.nombre);
-  const principales = vis.filter((r) => ["inicio", "movimientos", "conciliar"].includes(r.id));
-  if (!principales.length) principales.push(...vis);
-  const resto = vis.filter((r) => !principales.includes(r));
-  const mas = h("button", { "data-ir": resto.map((r) => r.id).join(" "), onclick: () => {
-    const close = sheet("Más", h("div", { class: "stack-gap" },
-      resto.length ? h("div", { class: "mosaico" }, resto.map((r) => h("button", { onclick: () => { close(); ir(r); } }, tile(r.ico, r.color), r.nombre))) : "",
-      h("div", { class: "group" }, h("button", { class: "row", onclick: () => { close(); salir(); } }, tile("logout", "peach"), h("div", { class: "txt t" }, `Salir (${u.nombre})`)))));
-  } }, icon("more"), "Más");
+  const conGlobo = (ic: string) => h("span", { class: "con-globito" }, icon(ic), h("i", { class: "globito" }));
+  const tab = (r: Ruta) => h("button", { "data-ir": r.id, onclick: () => ir(r) }, r.id === "avisos" ? conGlobo(r.ico) : icon(r.ico), ({ dia: "Día" } as Record<string, string>)[r.id] ?? r.nombre);
+  const fijas = principales();
+  const mas = h("button", { "data-ir": vis.filter((r) => !fijas.includes(r)).map((r) => r.id).join(" "), onclick: () => (location.hash = "#/mas") }, fijas.some((r) => r.id === "avisos") ? icon("more") : conGlobo("more"), "Más");
   const add = h("button", { class: "add", "aria-label": "Registrar", onclick: () => abrirRegistro() }, icon("plus"));
-  const items = principales.map(tab);
-  items.splice(Math.min(2, items.length), 0, add);
+  const items = fijas.map(tab);
+  items.splice(2, 0, add);
   tabbar = h("nav", { class: "tabbar", "aria-label": "Secciones" }, items, mas);
 
   // En el celular no hay barra lateral: el logo va arriba, como en el portafolio.
-  const mtop = h("header", { class: "mtop" }, h("img", { src: "/logo.svg", alt: "Anaia Spa", width: 84, height: 50 }));
+  const mtop = h("header", { class: "mtop" }, h("img", { src: "/logo.svg", alt: "Anaia Spa", width: 84, height: 50 }),
+    h("button", { class: "campana", "aria-label": "Avisos", onclick: () => (location.hash = "#/avisos") }, icon("bell"), h("i", { class: "globito" })));
   root.replaceChildren(h("div", { class: "app" }, side, h("div", {}, mtop, main)), tabbar);
   pintada = "";
   pintarVista();
+  iniciarAvisos();
 }
 
 function marcarMenu() {
@@ -200,12 +218,19 @@ async function pintarVista() {
   const g = ++generacion;
   document.title = `${r.nombre} · Anaia`;
   marcarMenu();
-  const cambio = pintada !== r.id;
+  // Conciliar tiene pantallas propias por dentro; Ajustes anima las suyas.
+  const clave = r.id === "conciliar" ? location.hash.replace(/\/$/, "") : r.id;
+  const cambio = pintada !== clave;
+  const orden = (k: string) => rutas.findIndex((x) => k.includes(x.id)) + (k.split("/").length > 2 ? 0.5 : 0);
+  if (cambio && pintada) {
+    main.style.setProperty("--dir", orden(clave) >= orden(pintada) ? "1" : "-1");
+    main.firstElementChild?.classList.add("se-fue");
+  }
   // Solo se anima al llegar a otra pantalla, no cada vez que hay datos nuevos.
   const destino = h("div", { class: cambio ? "entra" : "" });
   const mostrar = (n: Node) => {
     if (g !== generacion) return;
-    pintada = r.id;
+    pintada = clave;
     main.replaceChildren(n);
     if (cambio) window.scrollTo(0, 0);
   };
@@ -231,6 +256,7 @@ window.addEventListener("hashchange", () => state.user && state.cat && pintarVis
 window.addEventListener("anaia:refresh", () => state.user && pintarVista());
 window.addEventListener("anaia:logout", () => { if (state.user) { state.user = null; toast("Tu sesión terminó. Vuelve a entrar.", true); login(); } });
 
+ondas();
 (async () => {
   const enlace = location.hash.match(/^#\/nuevo-pin\/([0-9a-f]+)$/);
   if (enlace) return ponerPIN(enlace[1]);

@@ -81,6 +81,7 @@ func main() {
 	go api.SeguirWhatsApp(ctx)
 	go api.SeguirAvisos(ctx)
 	go api.SeguirBuzon(ctx)
+	go api.SeguirAgenda(ctx)
 	srv := &http.Server{Addr: env("ANAIA_ADDR", ":8080"), Handler: api.Handler(), ReadHeaderTimeout: 10 * time.Second}
 	go func() {
 		<-ctx.Done()

@@ -1,17 +1,22 @@
 // Conciliar: lo que vio el banco frente a lo registrado. Entra por tres lados
 // (capturas y extractos, alertas del Gmail, grupo de WhatsApp) y se resuelve en
 // un solo sitio. Cruzar no crea ni cambia movimientos.
-import { h, api, pesos, tile, selectorMes, toast, sheet, empty, fechaLarga, seg, inputPesos, leerPesos, plural, diaCorto } from "./lib";
+import { h, api, pesos, cifra, tile, selectorMes, toast, sheet, empty, fechaLarga, seg, inputPesos, leerPesos, plural, diaCorto } from "./lib";
 import { icon, estiloCuenta } from "./icons";
 import { state, refrescar } from "./state";
 import { seccionGrupo } from "./whatsapp";
 import { aJPEG } from "./registrar";
 
-type Pestana = "resolver" | "faltan" | "cuadrados" | "analisis";
-let pestana: Pestana = "resolver";
 const cuentasBanco: [string, string][] = [["bancolombia", "Bancolombia"], ["bold", "Bold"], ["bold_datafono", "Datáfono"]];
 
+/** Todo lo que espera una decisión: banco, correos y grupo. */
+export async function contarPendientes(): Promise<number> {
+  const [r, grupo, buzon] = await Promise.all([api("GET", `/api/conciliacion?mes=${state.mes}`), seccionGrupo(), api("GET", "/api/buzon").catch(() => null)]);
+  return r.lineas.filter((l: any) => l.estado === "por_revisar").length + (buzon?.pendientes?.length ?? 0) + grupo.pendientes;
+}
+
 export async function vistaConciliar(root: HTMLElement) {
+  const sub = location.hash.split("/")[2] ?? "";
   const [r, grupo, buzon] = await Promise.all([
     api("GET", `/api/conciliacion?mes=${state.mes}`), seccionGrupo(),
     api("GET", "/api/buzon").catch(() => null)]);
@@ -19,29 +24,34 @@ export async function vistaConciliar(root: HTMLElement) {
   const pendientes = lineas.filter((l) => l.estado === "por_revisar");
   const cuadradas = lineas.filter((l) => l.estado !== "por_revisar");
   const correos: any[] = buzon?.pendientes ?? [];
-  const nResolver = pendientes.length + correos.length + grupo.pendientes;
+  const meses = selectorMes(state.mes, (m) => { state.mes = m; refrescar(); }, state.cat!.hoy.slice(0, 7));
 
-  const cuerpo = h("div", {});
-  const pintar = (animar = false) => {
-    cuerpo.className = animar ? "entra" : "";
-    cuerpo.replaceChildren(...({
-      resolver: () => porResolver(pendientes, correos, buzon, grupo, lineas.length),
-      faltan: () => faltan(sinBanco, lineas.length),
-      cuadrados: () => cuadrados(cuadradas),
-      analisis: () => analisis(cuentas, lineas, r.dias),
-    })[pestana]());
+  const dentro: Record<string, [string, () => Node[]]> = {
+    faltan: ["Registrado y no está en el banco", () => faltan(sinBanco, lineas.length)],
+    cuadrados: ["Ya cuadrados", () => cuadrados(cuadradas)],
+    analisis: ["Análisis del mes", () => [h("div", { class: "bancos" }, cuentas.map(anillo)), ...analisis(cuentas, lineas, r.dias)]],
   };
-  const con = (t: string, n: number) => (n ? `${t} ${n}` : t);
+  if (dentro[sub]) {
+    const [titulo, cuerpo] = dentro[sub];
+    root.replaceChildren(h("button", { class: "volver sola", onclick: () => (location.hash = "#/conciliar") }, icon("left"), "Conciliar"),
+      h("header", { class: "head" }, h("div", {}, h("h1", {}, titulo)), meses), ...cuerpo());
+    return;
+  }
 
+  const ir = (id: string, ic: string, col: string, t: string, n: string) => h("button", { class: "row", onclick: () => (location.hash = `#/conciliar/${id}`) },
+    tile(ic, col), h("div", { class: "txt t larga" }, t), h("div", { class: "v" }, n), icon("right"));
   root.replaceChildren(
-    h("header", { class: "head" }, h("div", {}, h("h1", {}, "Conciliar"), h("p", {}, "Lo que vio el banco, frente a lo registrado")),
-      selectorMes(state.mes, (m) => { state.mes = m; refrescar(); }, state.cat!.hoy.slice(0, 7))),
-    h("div", { class: "bancos" }, cuentas.map(anillo)),
-    subir(),
-    h("div", { class: "pestanas" }, seg<Pestana>([["resolver", con("Resolver", nResolver)], ["faltan", con("Faltan", sinBanco.length)], ["cuadrados", "Cuadrados"], ["analisis", "Análisis"]],
-      pestana, (p) => { pestana = p; pintar(true); }, "Qué ver")),
-    cuerpo);
-  pintar();
+    h("header", { class: "head" }, h("div", {}, h("h1", {}, "Conciliar")), meses),
+    h("div", { class: "conciliar" },
+      h("div", {}, subir(pendientes.length + correos.length + grupo.pendientes, cuadradas.length, lineas.length)),
+      h("div", {}, ...porResolver(pendientes, correos),
+        grupo.nodo || "",
+        h("h2", { class: "sec" }, "Para revisar con calma"),
+        h("div", { class: "group" },
+          sinBanco.length ? ir("faltan", "alert", "butter", "Registrado y no está en el banco", String(sinBanco.length)) : "",
+          ir("cuadrados", "check", "mint", "Ya cuadrados", String(cuadradas.length)),
+          ir("analisis", "scale", "lav", "Análisis del mes", ""),
+          h("button", { class: "row", onclick: () => otrasFormas(buzon) }, tile(buzon?.error ? "alert" : "download", buzon?.error ? "peach" : "sky"), h("div", { class: "txt t larga" }, "Otras formas de traer lo del banco"), icon("right"))))));
 }
 
 /** Cuánto de cada cuenta ya tiene pareja. */
@@ -55,28 +65,30 @@ function anillo(c: any) {
     h("small", {}, c.lineas ? `${c.resueltas} de ${c.lineas} cuadrados` : "Sin datos del banco"));
 }
 
-// ---------- pestañas ----------
+// ---------- pantallas ----------
 
-function porResolver(pendientes: any[], correos: any[], buzon: any, grupo: { nodo: Node | string; pendientes: number }, total: number): Node[] {
-  const out: Node[] = [];
-  if (correos.length) out.push(h("h2", { class: "sec" }, "Correos del banco por confirmar"),
-    h("div", { class: "group" }, correos.map(filaCorreo)));
-  if (pendientes.length) out.push(h("h2", { class: "sec" }, "El banco lo vio y nadie lo registró"),
-    h("div", { class: "group" }, pendientes.map(filaPendiente)));
-  else if (!correos.length) out.push(h("div", { class: "group" }, total
-    ? empty("check", "mint", "Todo cuadrado", "Cada movimiento del banco tiene su registro.")
-    : empty("gallery", "sky", "Todavía no hay datos del banco", "Sube las capturas o el extracto de este mes y aquí aparece lo que falte registrar.")));
-  if (grupo.nodo) out.push(grupo.nodo as Node);
-  out.push(h("h2", { class: "sec" }, "Otras formas de traer lo del banco"),
-    h("div", { class: "group" },
-      h("button", { class: "row", onclick: () => (location.hash = "#/ajustes/banco") }, tile(buzon?.conectado && !buzon.error ? "check" : "bank", buzon?.error ? "rose" : buzon?.conectado ? "mint" : "sky"),
-        h("div", { class: "txt" }, h("div", { class: "t" }, buzon?.conectado ? "Alertas del Gmail" : "Conectar las alertas del Gmail"),
-          h("div", { class: "s" + (buzon?.error ? " neg" : "") }, buzon?.error || (buzon?.conectado ? "Llegan solas a esta pantalla" : "Bancolombia y Bold, sin copiar nada"))), icon("right")),
-      buzon?.vistos?.length ? h("button", { class: "row", onclick: () => verVistos(buzon.vistos) }, tile("eye", "lav"),
-        h("div", { class: "txt" }, h("div", { class: "t" }, "Correos descartados"), h("div", { class: "s" }, "Por si alguno sí era un pago")), icon("right")) : "",
-      h("button", { class: "row", onclick: pegarAlerta }, tile("list", "butter"),
-        h("div", { class: "txt" }, h("div", { class: "t" }, "Pegar una alerta"), h("div", { class: "s" }, "El texto del mensaje del banco")), icon("right"))));
-  return out;
+const PRIMEROS = 5;
+
+function porResolver(pendientes: any[], correos: any[]): Node[] {
+  const filas = [...correos.map(filaCorreo), ...pendientes.map(filaPendiente)];
+  if (!filas.length) return [];
+  const grupo = h("div", { class: "group" }, filas.slice(0, PRIMEROS));
+  if (filas.length > PRIMEROS) {
+    const ver = h("button", { class: "row plain ver-todos", onclick: () => { ver.remove(); grupo.append(...filas.slice(PRIMEROS)); } }, h("span", { class: "si" }, `Ver los ${filas.length}`));
+    grupo.append(ver);
+  }
+  return [h("h2", { class: "sec" }, "¿Qué fue cada uno?"), grupo];
+}
+
+function otrasFormas(buzon: any) {
+  const close = sheet("Otras formas", h("div", { class: "group" },
+    h("button", { class: "row", onclick: () => { close(); location.hash = "#/ajustes/banco"; } }, tile(buzon?.conectado && !buzon.error ? "check" : "bank", buzon?.error ? "rose" : buzon?.conectado ? "mint" : "sky"),
+      h("div", { class: "txt" }, h("div", { class: "t" }, buzon?.conectado ? "Alertas del Gmail" : "Conectar las alertas del Gmail"),
+        h("div", { class: "s" + (buzon?.error ? " neg" : "") }, buzon?.error || (buzon?.conectado ? "Llegan solas a Conciliar" : "Bancolombia y Bold, sin copiar nada"))), icon("right")),
+    buzon?.vistos?.length ? h("button", { class: "row", onclick: () => { close(); verVistos(buzon.vistos); } }, tile("eye", "lav"),
+      h("div", { class: "txt" }, h("div", { class: "t" }, "Correos descartados"), h("div", { class: "s" }, "Por si alguno sí era un pago")), icon("right")) : "",
+    h("button", { class: "row", onclick: () => { close(); pegarAlerta(); } }, tile("list", "butter"),
+      h("div", { class: "txt" }, h("div", { class: "t" }, "Pegar una alerta"), h("div", { class: "s" }, "El texto del mensaje del banco")), icon("right"))));
 }
 
 function faltan(xs: any[], total: number): Node[] {
@@ -121,7 +133,7 @@ function analisis(cuentas: any[], lineas: any[], dias: any[]): Node[] {
   const porQuien = new Map<string, number>();
   for (const l of lineas) if (l.sentido < 0) { const k = l.contraparte || "Sin nombre"; porQuien.set(k, (porQuien.get(k) ?? 0) + l.monto); }
   const top = [...porQuien].sort((a, b) => b[1] - a[1]).slice(0, 8);
-  const plano = (k: string, v: string, cls = "") => h("div", { class: "row plain" }, h("div", { class: "txt t" }, k), h("div", { class: "v " + cls }, v));
+  const plano = (k: string, v: string, cls = "") => h("div", { class: "row plain" }, h("div", { class: "txt t larga" }, k), h("div", { class: "v " + cls }, v));
   return [
     con.length ? h("div", { class: "trio" }, metrica("Entró", pesos(suma("entradas")), "pos"), metrica("Salió", pesos(suma("salidas"))), metrica("Diferencia", pesos(suma("entradas") - suma("salidas")))) : "",
     con.length ? h("p", { class: "foot" }, "Según el banco. Incluye traslados entre cuentas propias, así que no es lo mismo que la utilidad.") : "",
@@ -137,7 +149,7 @@ function analisis(cuentas: any[], lineas: any[], dias: any[]): Node[] {
     dias.length ? h("h2", { class: "sec" }, "Ventas de cada día") : "",
     dias.length ? h("div", { class: "group" }, dias.map((d: any) => h("div", { class: "row" },
       tile(d.diferencia === 0 ? "check" : "alert", d.diferencia === 0 ? "mint" : "rose"),
-      h("div", { class: "txt" }, h("div", { class: "t" }, `${fechaLarga(d.fecha)}, ${d.cuenta}`), h("div", { class: "s larga" }, `El turno reportó ${pesos(d.reportado)}. El banco vio ${pesos(d.banco)}.`)),
+      h("div", { class: "txt" }, h("div", { class: "t larga" }, `${fechaLarga(d.fecha)}, ${d.cuenta}`), h("div", { class: "s larga" }, `El turno reportó ${pesos(d.reportado)}. El banco vio ${pesos(d.banco)}.`)),
       h("div", { class: "v" + (d.diferencia ? " neg" : "") }, d.diferencia === 0 ? "Cuadra" : pesos(d.diferencia))))) : "",
     dias.length ? h("p", { class: "foot" }, "Si el turno reportó una venta y el banco no la vio, puede faltar una captura o el pago no llegó.") : "",
   ].filter((x) => x !== "") as Node[];
@@ -154,7 +166,7 @@ function filaPendiente(l: any) {
     ? new Date(l.fecha_hora).toLocaleString("es-CO", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" })
     : diaCorto(l.fecha);
   const fila: HTMLElement = h("button", { class: "row", onclick: () => resolver(l, fila) }, tile(ic, col),
-    h("div", { class: "txt" }, h("div", { class: "t" }, l.contraparte || (l.tipo === "pse" ? "Pago por PSE" : "Movimiento")), h("div", { class: "s" }, `${l.cuenta}, ${cuando}`)),
+    h("div", { class: "txt" }, h("div", { class: "t dos" }, l.contraparte || (l.tipo === "pse" ? "Pago por PSE" : "Movimiento")), h("div", { class: "s" }, `${l.cuenta}, ${cuando}`)),
     valorDe(l), icon("right"));
   return fila;
 }
@@ -210,7 +222,7 @@ function filaCorreo(c: any) {
   const l = c.lectura;
   const fila: HTMLElement = h("button", { class: "row", onclick: () => abrirCorreo(c, fila) },
     tile(l ? (estiloCuenta[l.cuenta] ?? ["bank"])[0] : "alert", l ? (estiloCuenta[l.cuenta] ?? ["", "sky"])[1] : "rose"),
-    h("div", { class: "txt" }, h("div", { class: "t" }, l?.contraparte || c.asunto || c.remitente), h("div", { class: "s" }, c.motivo)),
+    h("div", { class: "txt" }, h("div", { class: "t dos" }, l?.contraparte || c.asunto || c.remitente), h("div", { class: "s larga" }, c.motivo)),
     l?.monto ? valorDe(l) : "", icon("right"));
   return fila;
 }
@@ -270,27 +282,32 @@ function pegarAlerta() {
 interface Fila { fecha: string; descripcion: string; monto: number; sentido: number; confianza: number; cuenta?: string; forzar?: boolean }
 interface Leida { f: Fila; formato: string; archivo: number; dudosa: boolean; sw: HTMLInputElement }
 
-function subir() {
+/** La pieza central: cómo va el mes y un solo botón para subir lo del banco. */
+function subir(faltan: number, listos: number, total: number) {
   const elegir = (accept: string) => h("input", { type: "file", accept, multiple: true, hidden: true, onchange: (e: Event) => {
     const i = e.target as HTMLInputElement;
     const fs = [...(i.files ?? [])];
     i.value = "";
     leer(fs);
   } });
-  const fotos = elegir("image/*"), archivos = elegir(".csv,.txt,.xlsx,.xls,.pdf,image/*");
   const ia = state.cat!.lectura;
-  const reposo = ia ? "Varias a la vez. La IA las lee, tú revisas y se cruzan con lo registrado." : "La lectura de imágenes está apagada: sube CSV o Excel.";
+  const archivos = elegir((ia ? "image/*,.pdf," : "") + ".csv,.txt,.xlsx,.xls");
+  const pct = total ? Math.floor((listos / total) * 100) : 0;
+  const aro = h("div", { class: "aro gran" + (pct === 100 ? "" : " sky"), role: "img", "aria-label": total ? `${pct} % cuadrado` : "Sin datos del banco" });
+  aro.innerHTML = `<svg viewBox="0 0 74 74"><circle cx="37" cy="37" r="32"/>${pct ? `<circle cx="37" cy="37" r="32" pathLength="100" style="--p:${pct}"/>` : ""}</svg>`;
+  aro.append(!total ? tile("bank", "sky") : pct === 100 ? tile("check", "mint") : h("span", {}, cifra(pct, "conciliar-pct", (n) => `${n} %`)));
+  const reposo = total ? `${listos} de ${total} movimientos del banco ya cuadran.` : ia ? "Sube las capturas o el extracto y aquí aparece lo que falte registrar." : "Sube el extracto en CSV o Excel. La lectura de imágenes está apagada.";
   const estado = h("p", { "aria-live": "polite" }, reposo);
-  const b1 = h("button", { class: "btn2 negro", disabled: !ia, onclick: () => fotos.click() }, icon("gallery"), "Capturas");
-  const b2 = h("button", { class: "btn2", onclick: () => archivos.click() }, icon("download"), "Extracto");
-  const caja = h("section", { class: "subir" }, h("h2", {}, "Sube capturas o el extracto"), estado, h("div", { class: "botones2" }, b1, b2),
-    h("p", { class: "pega" }, "También puedes arrastrar los archivos aquí o pegar una captura."), fotos, archivos);
+  const b1 = h("button", { class: "pill primary big", onclick: () => archivos.click() }, icon("gallery"), ia ? "Subir capturas o extracto" : "Subir extracto");
+  const caja = h("section", { class: "subir" }, h("div", { class: "estado-mes" }, aro, h("div", {},
+    h("h2", {}, faltan ? [cifra(faltan, "conciliar-faltan", String), " por resolver"] : total ? "Todo cuadrado" : "Empieza por el banco"), estado)), b1,
+    h("p", { class: "pega" }, "También puedes arrastrar los archivos aquí o pegar una captura."), archivos);
 
   let leyendo = false;
   const leer = async (lista: File[]) => {
     if (!lista.length || leyendo) return;
     if (lista.length > 20) return toast("Sube hasta 20 archivos por vez.", true);
-    leyendo = b1.disabled = b2.disabled = true;
+    leyendo = b1.disabled = true;
     caja.classList.add("leyendo");
     const filas: Leida[] = [], avisos: string[] = [], nombres: string[] = [];
     for (const [n, original] of lista.entries()) {
@@ -305,7 +322,7 @@ function subir() {
       } catch (err: any) { avisos.push(`No se pudo leer ${original.name}: ${err.message}`); }
     }
     leyendo = false;
-    b1.disabled = !ia; b2.disabled = false;
+    b1.disabled = false;
     caja.classList.remove("leyendo");
     estado.textContent = reposo;
     if (filas.length) vistaPrevia(nombres, filas, [...new Set(avisos)]);
@@ -399,7 +416,7 @@ async function guardarFilas(xs: Leida[], cuenta: string): Promise<Resultado> {
 }
 
 function contarResultado(r: Resultado, cuenta: string) {
-  const final = () => { pestana = "resolver"; refrescar(); };
+  const final = () => { if (location.hash !== "#/conciliar") location.hash = "#/conciliar"; else refrescar(); };
   const fila = (ic: string, col: string, t: string, n: number) => n ? h("div", { class: "row" }, tile(ic, col), h("div", { class: "txt t" }, t), h("div", { class: "v" }, String(n))) : "";
   let close = () => {};
   const agregar = h("button", { class: "pill big", onclick: async () => {

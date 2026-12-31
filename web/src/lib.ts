@@ -131,13 +131,57 @@ export async function api<T = any>(method: string, path: string, body?: any): Pr
   return data as T;
 }
 
+// ---------- movimiento ----------
+
+const quieto = () => document.hidden || matchMedia("(prefers-reduced-motion: reduce)").matches;
+const previas = new Map<string, number>();
+export const olvidarCifras = () => previas.clear();
+
+/** Una cifra que corre desde su valor anterior hasta el nuevo. La clave dice
+ * cuál es, para que al cambiar de mes se vea subir o bajar. */
+export function cifra(n: number, clave: string, fmt: (n: number) => string = pesos) {
+  const de = previas.get(clave) ?? 0;
+  const conocida = previas.has(clave);
+  previas.set(clave, n);
+  const el = h("span", { class: "num cifra" }, fmt(n));
+  if (de === n || quieto()) return el;
+  el.textContent = fmt(de);
+  let t0 = 0, fin = false;
+  const terminar = () => { fin = true; el.textContent = fmt(n); };
+  const paso = (t: number) => {
+    if (fin) return;
+    if (el.isConnected) {
+      if (!t0) { t0 = t; if (conocida) el.classList.add(n > de ? "sube" : "baja"); }
+      const x = Math.min(1, (t - t0) / 850);
+      if (x === 1) return terminar();
+      el.textContent = fmt(Math.round(de + (n - de) * (1 - Math.pow(1 - x, 4))));
+    }
+    requestAnimationFrame(paso);
+  };
+  requestAnimationFrame(paso);
+  setTimeout(terminar, 2500); // pase lo que pase, termina en el valor real
+  return el;
+}
+
+/** Una onda de luz donde se toca. */
+export function ondas() {
+  document.addEventListener("pointerdown", (e) => {
+    const b = (e.target as Element).closest?.<HTMLElement>("button.row, .cat, .kpi, .mosaico button, .pill, .btn2, .person, .bol, .evento");
+    if (!b || (b as HTMLButtonElement).disabled || quieto()) return;
+    const r = b.getBoundingClientRect(), z = Math.max(r.width, r.height) * 2;
+    const o = h("span", { class: "onda", "aria-hidden": "true", style: `width:${z}px;height:${z}px;left:${e.clientX - r.left - z / 2}px;top:${e.clientY - r.top - z / 2}px` });
+    b.appendChild(o);
+    setTimeout(() => o.remove(), 620);
+  });
+}
+
 // ---------- avisos y hojas ----------
 
 export function toast(msg: string, err = false) {
   document.querySelectorAll(".toast").forEach((t) => t.remove());
   const t = h("div", { class: "toast" + (err ? " err" : ""), role: err ? "alert" : "status" }, msg);
   document.body.appendChild(t);
-  setTimeout(() => t.remove(), err ? 4800 : 2600);
+  setTimeout(() => { t.classList.add("sale"); setTimeout(() => t.remove(), 220); }, err ? 4800 : 2600);
 }
 
 export function sheet(titulo: string, contenido: Node, onClose?: () => void): () => void {
@@ -159,6 +203,24 @@ export function sheet(titulo: string, contenido: Node, onClose?: () => void): ()
     h("div", { class: "bar-h" }, h("h2", {}, titulo), h("button", { class: "x", "aria-label": "Cerrar", onclick: close }, icon("x"))),
     contenido,
   );
+  // Desde el tirador se puede bajar con el dedo.
+  const grab = box.querySelector<HTMLElement>(".grab")!;
+  grab.addEventListener("pointerdown", (e) => {
+    grab.setPointerCapture(e.pointerId);
+    const y0 = e.clientY;
+    let dy = 0;
+    box.style.animation = "none"; box.style.transition = "none";
+    const mover = (m: PointerEvent) => { dy = Math.max(0, m.clientY - y0); box.style.transform = `translateY(${dy}px)`; };
+    const soltar = () => {
+      grab.removeEventListener("pointermove", mover);
+      box.style.transition = "transform .3s cubic-bezier(.2,.8,.2,1)";
+      box.style.transform = dy > 110 ? "translateY(100%)" : "";
+      if (dy > 110) close();
+    };
+    grab.addEventListener("pointermove", mover);
+    grab.addEventListener("pointerup", soltar, { once: true });
+    grab.addEventListener("pointercancel", soltar, { once: true });
+  });
   const scrim = h("div", { class: "scrim", onclick: (e: Event) => e.target === scrim && close() }, box);
   document.body.appendChild(scrim);
   document.addEventListener("keydown", esc);

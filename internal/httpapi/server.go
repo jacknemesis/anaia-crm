@@ -19,6 +19,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/jacknemesis/anaia-crm/internal/agenda"
 	"github.com/jacknemesis/anaia-crm/internal/buzon"
 	"github.com/jacknemesis/anaia-crm/internal/contable"
 	"github.com/jacknemesis/anaia-crm/internal/correo"
@@ -27,21 +28,26 @@ import (
 )
 
 type Server struct {
-	st          *store.Store
-	web         fs.FS
-	uploads     string
+	st           *store.Store
+	web          fs.FS
+	uploads      string
 	cookieSecure bool
 	pinForzado   bool // ANAIA_REQUIERE_PIN=true lo fuerza; si no, manda Ajustes
 	alertasToken string
-	loc         *time.Location
-	lector      *lector.Lector
-	dominio     string // dominio propio (crm.anaiaspa.com); vacío = sin dominio
-	soloDominio bool   // manda las demás direcciones al dominio propio
-	whatsapp    string // dirección interna del servicio de WhatsApp; vacío = sin servicio
-	buzon       correo.Buzon
-	caja        *correo.Caja
-	gmail       buzon.Gmail
-	leyendo     sync.Mutex // una sola lectura del correo del banco a la vez
+	loc          *time.Location
+	lector       *lector.Lector
+	dominio      string // dominio propio (crm.anaiaspa.com); vacío = sin dominio
+	soloDominio  bool   // manda las demás direcciones al dominio propio
+	whatsapp     string // dirección interna del servicio de WhatsApp; vacío = sin servicio
+	buzon        correo.Buzon
+	caja         *correo.Caja
+	gmail        buzon.Gmail
+	leyendo      sync.Mutex // una sola lectura del correo del banco a la vez
+
+	leyendoAgenda   sync.Mutex
+	bajarCalendario func(context.Context, string) ([]byte, error)
+	pushPermitido   func(string) bool
+	clientePush     *http.Client
 }
 
 // SetDominio fija el dominio propio y si las demás direcciones van hacia él.
@@ -54,7 +60,8 @@ func New(st *store.Store, web fs.FS, uploads string, cookieSecure, pinForzado bo
 	if err != nil {
 		loc = time.FixedZone("COT", -5*3600)
 	}
-	return &Server{st: st, web: web, uploads: uploads, cookieSecure: cookieSecure, pinForzado: pinForzado, alertasToken: alertasToken, loc: loc}
+	return &Server{st: st, web: web, uploads: uploads, cookieSecure: cookieSecure, pinForzado: pinForzado, alertasToken: alertasToken, loc: loc,
+		bajarCalendario: agenda.Bajar, pushPermitido: servicioPush, clientePush: clientePush}
 }
 
 type ctxKey struct{}
@@ -86,6 +93,18 @@ func (s *Server) Handler() http.Handler {
 	h("POST /api/dia", todos, s.guardarDia)
 	h("POST /api/movimientos", todos, s.crearMovimiento)
 	h("POST /api/comprobantes/leer", todos, s.leerComprobante)
+	// Agenda y avisos: todo el equipo.
+	h("GET /api/agenda", todos, s.verAgenda)
+	h("POST /api/agenda/citas", todos, s.guardarCita)
+	h("PUT /api/agenda/citas/{id}", todos, s.guardarCita)
+	h("PUT /api/agenda/google", socias, s.conectarGoogle)
+	h("DELETE /api/agenda/google", socias, s.desconectarGoogle)
+	h("GET /api/avisos", todos, s.verAvisos)
+	h("POST /api/avisos/vistos", todos, s.marcarAvisos)
+	h("GET /api/push", todos, s.verPush)
+	h("POST /api/push", todos, s.activarPush)
+	h("DELETE /api/push", todos, s.quitarPush)
+	h("POST /api/push/prueba", todos, s.probarPush)
 	// Espacio Contabilidad (socias).
 	h("GET /api/resumen", socias, s.resumen)
 	h("GET /api/movimientos", socias, s.movimientos)
@@ -144,7 +163,9 @@ func writeJSON(w http.ResponseWriter, code int, v any) {
 	json.NewEncoder(w).Encode(v)
 }
 
-func fail(w http.ResponseWriter, code int, msg string) { writeJSON(w, code, map[string]string{"error": msg}) }
+func fail(w http.ResponseWriter, code int, msg string) {
+	writeJSON(w, code, map[string]string{"error": msg})
+}
 
 func failErr(w http.ResponseWriter, err error) {
 	var bloqueado store.ErrBloqueado
@@ -644,7 +665,7 @@ func (s *Server) comprobante(w http.ResponseWriter, r *http.Request) {
 func (s *Server) traslado(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		Origen, Destino, Monto int64
-		Fecha, Descripcion    string
+		Fecha, Descripcion     string
 	}
 	if err := decode(r, &in); err != nil {
 		failErr(w, err)
@@ -915,7 +936,7 @@ func (s *Server) static() http.Handler {
 		if _, err := fs.Stat(s.web, p); err != nil {
 			r.URL.Path = "/" // rutas del cliente → index.html
 		}
-		if strings.HasSuffix(p, ".html") || r.URL.Path == "/" {
+		if strings.HasSuffix(p, ".html") || p == "sw.js" || r.URL.Path == "/" {
 			w.Header().Set("Cache-Control", "no-cache")
 		}
 		files.ServeHTTP(w, r)

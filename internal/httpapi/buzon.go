@@ -130,6 +130,15 @@ func (s *Server) leerBuzon(ctx context.Context) (int, error) {
 	s.leyendo.Lock()
 	defer s.leyendo.Unlock()
 	nuevos := 0
+	ultima, err := s.st.UltimaAlerta(ctx)
+	if err != nil {
+		return 0, err
+	}
+	defer func() {
+		if n, err := s.st.AlertasDesde(ctx, ultima); err == nil && n > 0 {
+			s.notificar(ctx, store.Aviso{Clave: fmt.Sprintf("banco-%d", ultima), Tipo: "banco", Titulo: contar(n, "aviso nuevo del banco", "avisos nuevos del banco"), Texto: "Llegó al Gmail y ya se cruzó con lo registrado.", Ruta: "conciliar", SoloSocias: true})
+		}
+	}()
 	for {
 		b, ok, err := s.st.Buzon(ctx)
 		if err != nil || !ok {
@@ -139,6 +148,9 @@ func (s *Server) leerBuzon(ctx context.Context) (int, error) {
 		nuevos += n
 		if err != nil {
 			s.st.MarcarBuzon(ctx, b.Pos, time.Now(), err.Error())
+			if b.Error == "" && ctx.Err() == nil {
+				s.notificar(ctx, store.Aviso{Clave: "gmail-mal-" + s.reloj().Format("2006-01-02"), Tipo: "problema", Titulo: "Dejaron de llegar los avisos del banco", Texto: "Revisa la conexión del Gmail en Ajustes.", Ruta: "ajustes/banco", SoloSocias: true})
+			}
 			return nuevos, err
 		}
 		if !mas {

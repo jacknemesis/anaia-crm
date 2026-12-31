@@ -306,5 +306,10 @@ func (s *Server) guardarExtracto(w http.ResponseWriter, r *http.Request) {
 		failErr(w, err)
 		return
 	}
+	if res.Nuevas > 0 {
+		u := usuario(r)
+		s.notificar(r.Context(), store.Aviso{Clave: "extracto-" + strconv.FormatInt(time.Now().UnixNano(), 36), Tipo: "banco", Titulo: contar(res.Nuevas, "movimiento nuevo del banco", "movimientos nuevos del banco"),
+			Texto: "Se subió un extracto y ya se cruzó con lo registrado.", Ruta: "conciliar", SoloSocias: true, Autor: u.ID})
+	}
 	writeJSON(w, 201, res)
 }
