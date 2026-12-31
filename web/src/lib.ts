@@ -87,7 +87,7 @@ export function inputPIN(id: string, placeholder: string, visible = false) {
 /** Los dos campos para poner un PIN nuevo: visible y repetido. */
 export function pinNuevo(sinCambio = false) {
   const a = inputPIN("u-p", sinCambio ? "Sin cambio" : "6 a 8 números", true);
-  const b = inputPIN("u-p2", "Escríbelo otra vez", true);
+  const b = inputPIN("u-p2", "Otra vez", true);
   return {
     campos: [
       h("div", { class: "field" }, h("label", { for: "u-p" }, sinCambio ? "Nuevo PIN" : "PIN"), a.el, a.ver),
