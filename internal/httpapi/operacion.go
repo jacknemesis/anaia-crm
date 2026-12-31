@@ -181,7 +181,7 @@ func (s *Server) alertaCorreo(w http.ResponseWriter, r *http.Request) {
 func (s *Server) resolverLinea(w http.ResponseWriter, r *http.Request) {
 	id, _ := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	var in struct {
-		Accion      string `json:"accion"` // registrar | ignorar
+		Accion      string `json:"accion"` // registrar | ignorar | soltar
 		Tipo        string `json:"tipo"`
 		CategoriaID int64  `json:"categoria_id"`
 		BolsilloID  int64  `json:"bolsillo_id"`

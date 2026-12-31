@@ -61,7 +61,7 @@ export const mesDe = (fecha: string) => fecha.slice(0, 7);
 
 /** Convierte lo que se escribe ("350.000", "350000") en número. */
 export function leerPesos(v: string): number {
-  const n = parseInt(v.replace(/[^\d-]/g, ""), 10);
+  const n = parseInt(v.replace("−", "-").replace(/[^\d-]/g, ""), 10);
   return isNaN(n) ? 0 : n;
 }
 
@@ -142,8 +142,13 @@ export function toast(msg: string, err = false) {
 
 export function sheet(titulo: string, contenido: Node, onClose?: () => void): () => void {
   const prevFocus = document.activeElement as HTMLElement | null;
+  let cerrada = false;
   const close = () => {
-    scrim.remove();
+    if (cerrada) return;
+    cerrada = true;
+    scrim.classList.add("sale");
+    scrim.style.pointerEvents = "none";
+    setTimeout(() => scrim.remove(), 220);
     document.removeEventListener("keydown", esc);
     prevFocus?.focus();
     onClose?.();
@@ -173,17 +178,37 @@ export function selectorMes(mes: string, onChange: (m: string) => void, max?: st
   );
 }
 
-export function seg<T extends string>(opciones: [T, string][], actual: T, onChange: (v: T) => void, label: string) {
+export function seg<T extends string>(opciones: [T, string][], actual: T | "", onChange: (v: T) => void, label: string) {
   const el = h("div", { class: "seg", role: "group", "aria-label": label });
-  for (const [v, txt] of opciones) {
-    el.appendChild(h("button", { type: "button", "aria-pressed": String(v === actual), onclick: () => {
-      el.querySelectorAll("button").forEach((b) => b.setAttribute("aria-pressed", "false"));
-      el.querySelector(`[data-v="${v}"]`)?.setAttribute("aria-pressed", "true");
-      onChange(v);
-    }, "data-v": v }, txt));
-  }
+  el.style.setProperty("--n", String(opciones.length));
+  const marcar = (v: T | "") => {
+    const i = opciones.findIndex(([x]) => x === v);
+    el.classList.toggle("nada", i < 0);
+    el.style.setProperty("--i", String(Math.max(0, i)));
+    el.querySelectorAll("button").forEach((b, j) => b.setAttribute("aria-pressed", String(i === j)));
+  };
+  for (const [v, txt] of opciones) el.appendChild(h("button", { type: "button", onclick: () => { marcar(v); onChange(v); } }, txt));
+  marcar(actual);
   return el;
 }
+
+/** Lleva la pastilla de vidrio de un menú hasta el elemento elegido. */
+export function moverLente(cont: HTMLElement) {
+  let l = cont.querySelector<HTMLElement>(":scope > .lente");
+  if (!l) { l = h("span", { class: "lente", "aria-hidden": "true" }); cont.prepend(l); }
+  const a = cont.querySelector<HTMLElement>('[aria-current="page"]');
+  if (!a || !a.offsetWidth) { l.classList.remove("lista"); return; }
+  const c = cont.getBoundingClientRect(), b = a.getBoundingClientRect();
+  const primera = !l.classList.contains("lista");
+  if (primera) l.style.transition = "none";
+  l.style.width = `${b.width}px`; l.style.height = `${b.height}px`;
+  l.style.transform = `translate(${b.left - c.left - cont.clientLeft + cont.scrollLeft}px, ${b.top - c.top - cont.clientTop + cont.scrollTop}px)`;
+  l.classList.add("lista");
+  if (primera) { void l.offsetWidth; l.style.transition = ""; }
+}
+
+export const plural = (n: number, uno: string, varios: string) => `${n} ${n === 1 ? uno : varios}`;
+export const diaCorto = (f: string) => new Date(f + "T12:00:00").toLocaleDateString("es-CO", { day: "numeric", month: "short" });
 
 export function empty(ico: string, color: string, titulo: string, texto: string) {
   return h("div", { class: "empty" }, tile(ico, color, true), h("b", {}, titulo), texto);

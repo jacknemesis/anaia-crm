@@ -1,35 +1,36 @@
 // Arranque: inicio de sesión con PIN, estructura (barra lateral / pestañas) y rutas.
-import { h, api, sheet, tile, toast, pinNuevo } from "./lib";
+import { h, api, sheet, tile, toast, pinNuevo, moverLente } from "./lib";
 import { icon } from "./icons";
 import { state, cargarCatalogo, Usuario } from "./state";
 import { abrirRegistro } from "./registrar";
 import { vistaInicio } from "./inicio";
 import { vistaMovimientos } from "./movimientos";
 import { vistaDia } from "./dia";
-import { vistaRevisar } from "./revisar";
+import { vistaConciliar } from "./conciliar";
 import { vistaCierre } from "./cierre";
 import { vistaBolsillos, vistaAjustes } from "./ajustes";
 
-// Tres espacios, como los tres grupos de WhatsApp que reemplazan:
-// Día (Administrativo), Contabilidad (la matriz) y Utilidades (solo socias).
-type Espacio = "Día" | "Contabilidad" | "Utilidades";
+// Todos los días se usa lo primero; el mes y los ajustes, de vez en cuando.
+type Espacio = "" | "Bancos y caja" | "Utilidades" | "Sistema";
 type Ruta = { id: string; nombre: string; ico: string; color: string; vista: (el: HTMLElement) => Promise<void>; roles: string[]; espacio: Espacio };
 const rutas: Ruta[] = [
-  { id: "dia", nombre: "Cierre del día", ico: "cash", color: "mint", vista: vistaDia, roles: ["socia", "staff", "turno"], espacio: "Día" },
-  { id: "inicio", nombre: "Inicio", ico: "home", color: "peach", vista: vistaInicio, roles: ["socia"], espacio: "Contabilidad" },
-  { id: "movimientos", nombre: "Movimientos", ico: "list", color: "sky", vista: vistaMovimientos, roles: ["socia"], espacio: "Contabilidad" },
-  { id: "revisar", nombre: "Por revisar", ico: "bank", color: "sky", vista: vistaRevisar, roles: ["socia"], espacio: "Contabilidad" },
+  { id: "inicio", nombre: "Inicio", ico: "home", color: "peach", vista: vistaInicio, roles: ["socia"], espacio: "" },
+  { id: "movimientos", nombre: "Movimientos", ico: "list", color: "sky", vista: vistaMovimientos, roles: ["socia"], espacio: "" },
+  { id: "conciliar", nombre: "Conciliar", ico: "bank", color: "sky", vista: vistaConciliar, roles: ["socia"], espacio: "Bancos y caja" },
+  { id: "dia", nombre: "Cierre del día", ico: "cash", color: "mint", vista: vistaDia, roles: ["socia", "staff", "turno"], espacio: "Bancos y caja" },
   { id: "bolsillos", nombre: "Bolsillos", ico: "pocket", color: "lav", vista: vistaBolsillos, roles: ["socia"], espacio: "Utilidades" },
   { id: "cierre", nombre: "Cierre del mes", ico: "lock", color: "butter", vista: vistaCierre, roles: ["socia"], espacio: "Utilidades" },
-  { id: "ajustes", nombre: "Ajustes", ico: "gear", color: "rose", vista: vistaAjustes, roles: ["socia"], espacio: "Utilidades" },
+  { id: "ajustes", nombre: "Ajustes", ico: "gear", color: "rose", vista: vistaAjustes, roles: ["socia"], espacio: "Sistema" },
 ];
+const viejas: Record<string, string> = { revisar: "conciliar" }; // la usan los correos de aviso
 
 const root = document.getElementById("root")!;
 let main: HTMLElement;
 
 const visibles = () => rutas.filter((r) => r.roles.includes(state.user!.rol));
 const rutaActual = () => {
-  const id = location.hash.replace("#/", "") || (state.user!.rol === "socia" ? "inicio" : "dia");
+  const pedida = location.hash.replace("#/", "").split("/")[0] || (state.user!.rol === "socia" ? "inicio" : "dia");
+  const id = viejas[pedida] ?? pedida;
   return visibles().find((r) => r.id === id) ?? visibles()[0];
 };
 
@@ -142,55 +143,78 @@ async function ponerPIN(codigo: string) {
 
 // ---------- estructura ----------
 
+let side: HTMLElement, tabbar: HTMLElement;
+
+/** Se arma una vez al entrar. Cambiar de pantalla solo mueve la pastilla. */
 function shell() {
   const u = state.user!;
-  const actual = rutaActual();
+  const vis = visibles();
+  const ir = (r: Ruta) => (location.hash = `#/${r.id}`);
   main = h("main", { class: "main", id: "contenido" });
-  const side = h("aside", { class: "side" },
+  side = h("aside", { class: "side" },
     h("div", { class: "brand" }, h("img", { src: "/logo.svg", alt: "Anaia Spa", width: 108, height: 65 })),
-    h("button", { class: "pill primary", style: "margin:0 4px 14px", onclick: () => abrirRegistro() }, icon("plus"), "Registrar"),
-    (["Día", "Contabilidad", "Utilidades"] as Espacio[]).map((esp) => {
-      const rs = visibles().filter((r) => r.espacio === esp);
+    h("button", { class: "pill primary crear", onclick: () => abrirRegistro() }, icon("plus"), "Registrar"),
+    (["", "Bancos y caja", "Utilidades", "Sistema"] as Espacio[]).map((esp) => {
+      const rs = vis.filter((r) => r.espacio === esp);
       if (!rs.length) return "";
-      return h("div", { class: "space" },
-        u.rol === "socia" ? h("div", { class: "space-h" }, esp, esp === "Utilidades" ? h("span", { class: "chip" }, "Solo socias") : "") : "",
-        rs.map((r) => h("button", { class: "nav", "aria-current": r === actual ? "page" : null, onclick: () => (location.hash = `#/${r.id}`) }, tile(r.ico, r.color), r.nombre)));
+      return [esp && u.rol === "socia" ? h("div", { class: "space-h" }, esp) : "",
+        rs.map((r) => h("button", { class: "nav", "data-ir": r.id, onclick: () => ir(r) }, tile(r.ico, r.color), r.nombre))];
     }),
     h("div", { class: "spacer" }),
-    h("div", { class: "who" }, h("span", { class: "avatar sm rose" }, u.nombre[0]), u.nombre,
-      h("button", { class: "pill sm", style: "margin-left:auto", onclick: salir }, "Salir")));
+    h("div", { class: "who" }, h("span", { class: "avatar sm rose" }, u.nombre[0]), u.nombre, h("button", { class: "pill sm", onclick: salir }, "Salir")));
 
-  const tab = (r: Ruta) => h("button", { "aria-current": r === actual ? "page" : null, onclick: () => (location.hash = `#/${r.id}`) }, icon(r.ico), ({ dia: "Día", inicio: "Inicio", revisar: "Revisar" } as Record<string, string>)[r.id] ?? r.nombre.split(" ")[0]);
-  const vis = visibles();
-  const principales = vis.filter((r) => ["inicio", "revisar", "dia"].includes(r.id));
+  const tab = (r: Ruta) => h("button", { "data-ir": r.id, onclick: () => ir(r) }, icon(r.ico), ({ dia: "Día" } as Record<string, string>)[r.id] ?? r.nombre);
+  const principales = vis.filter((r) => ["inicio", "movimientos", "conciliar"].includes(r.id));
+  if (!principales.length) principales.push(...vis);
   const resto = vis.filter((r) => !principales.includes(r));
-  const mas = h("button", { "aria-current": resto.includes(actual) ? "page" : null, onclick: () => {
-    const close = sheet("Más", h("div", { class: "group" },
-      resto.map((r) => h("button", { class: "row", onclick: () => { close(); location.hash = `#/${r.id}`; } }, tile(r.ico, r.color), h("div", { class: "txt t" }, r.nombre))),
-      h("button", { class: "row", onclick: () => { close(); salir(); } }, tile("logout", "peach"), h("div", { class: "txt t" }, `Salir (${u.nombre})`))));
+  const mas = h("button", { "data-ir": resto.map((r) => r.id).join(" "), onclick: () => {
+    const close = sheet("Más", h("div", { class: "stack-gap" },
+      resto.length ? h("div", { class: "mosaico" }, resto.map((r) => h("button", { onclick: () => { close(); ir(r); } }, tile(r.ico, r.color), r.nombre))) : "",
+      h("div", { class: "group" }, h("button", { class: "row", onclick: () => { close(); salir(); } }, tile("logout", "peach"), h("div", { class: "txt t" }, `Salir (${u.nombre})`)))));
   } }, icon("more"), "Más");
   const add = h("button", { class: "add", "aria-label": "Registrar", onclick: () => abrirRegistro() }, icon("plus"));
   const items = principales.map(tab);
   items.splice(Math.min(2, items.length), 0, add);
-  const tabbar = h("nav", { class: "tabbar", "aria-label": "Secciones" }, items, mas);
+  tabbar = h("nav", { class: "tabbar", "aria-label": "Secciones" }, items, mas);
 
   // En el celular no hay barra lateral: el logo va arriba, como en el portafolio.
   const mtop = h("header", { class: "mtop" }, h("img", { src: "/logo.svg", alt: "Anaia Spa", width: 84, height: 50 }));
   root.replaceChildren(h("div", { class: "app" }, side, h("div", {}, mtop, main)), tabbar);
+  pintada = "";
   pintarVista();
 }
 
-let generacion = 0;
+function marcarMenu() {
+  if (!side) return;
+  const id = rutaActual().id;
+  for (const cont of [side, tabbar]) {
+    cont.querySelectorAll<HTMLElement>("[data-ir]").forEach((b) => b.dataset.ir!.split(" ").includes(id) ? b.setAttribute("aria-current", "page") : b.removeAttribute("aria-current"));
+    moverLente(cont);
+  }
+}
+window.addEventListener("resize", () => state.user && state.cat && marcarMenu());
+
+let generacion = 0, pintada = "";
 async function pintarVista() {
   const r = rutaActual();
   const g = ++generacion;
   document.title = `${r.nombre} · Anaia`;
-  const destino = h("div", {});
+  marcarMenu();
+  const cambio = pintada !== r.id;
+  // Solo se anima al llegar a otra pantalla, no cada vez que hay datos nuevos.
+  const destino = h("div", { class: cambio ? "entra" : "" });
+  const mostrar = (n: Node) => {
+    if (g !== generacion) return;
+    pintada = r.id;
+    main.replaceChildren(n);
+    if (cambio) window.scrollTo(0, 0);
+  };
   try {
     await r.vista(destino);
-    if (g === generacion) main.replaceChildren(destino);
+    mostrar(destino);
   } catch (e: any) {
-    if (g === generacion) main.replaceChildren(h("div", { class: "empty" }, tile("alert", "rose", true), h("b", {}, "No se pudo cargar"), e.message));
+    mostrar(h("div", { class: "empty" }, tile("alert", "rose", true), h("b", {}, "No se pudo cargar"), e.message,
+      h("div", { class: "botonera", style: "justify-content:center" }, h("button", { class: "pill sm", onclick: () => pintarVista() }, "Volver a intentar"))));
   }
 }
 
@@ -203,7 +227,7 @@ async function arrancar() {
   shell();
 }
 
-window.addEventListener("hashchange", () => state.user && shell());
+window.addEventListener("hashchange", () => state.user && state.cat && pintarVista());
 window.addEventListener("anaia:refresh", () => state.user && pintarVista());
 window.addEventListener("anaia:logout", () => { if (state.user) { state.user = null; toast("Tu sesión terminó. Vuelve a entrar.", true); login(); } });
 

@@ -79,35 +79,43 @@ func (s *Store) GuardarExtracto(ctx context.Context, cuentaClave string, filas [
 		fs := grupos[clave]
 		huellas := extracto.Huellas(clave, fs)
 		usadas := map[int64]bool{} // líneas que ya correspondieron a una fila de este archivo
-		for i, f := range fs {
-			h := huellas[i]
-			iguales, err := lineasIguales(ctx, tx, cuentaID, f, h, origen)
-			if err != nil {
-				return res, err
-			}
-			decidida := false
-			for _, paso := range []string{"exacta", "otra_fuente", "posible"} {
+		listas := make([]bool, len(fs))
+		// Por vueltas y no fila por fila: primero se reconoce lo que es idéntico,
+		// para que otra fila del mismo día y valor no se quede con su línea.
+		for _, paso := range []string{"exacta", "otra_fuente", "posible"} {
+			for i, f := range fs {
+				if listas[i] {
+					continue
+				}
+				iguales, err := lineasIguales(ctx, tx, cuentaID, f, huellas[i], origen)
+				if err != nil {
+					return res, err
+				}
 				for _, x := range iguales {
-					if usadas[x.id] || decidida || paso == "exacta" && !x.exacta || paso == "otra_fuente" && (!x.libre || f.Forzar) || paso == "posible" && f.Forzar {
+					if usadas[x.id] || paso == "exacta" && !x.exacta || paso == "otra_fuente" && (!x.libre || f.Forzar) || paso == "posible" && f.Forzar {
 						continue
 					}
-					usadas[x.id], decidida = true, true
+					usadas[x.id], listas[i] = true, true
 					switch paso {
 					case "exacta":
 						res.Repetidas++
 					case "otra_fuente": // la avisó el banco, o vino en otra clase de archivo
-						if _, err := tx.ExecContext(ctx, `UPDATE extracto_linea SET huella_extracto=? WHERE id=?`, h, x.id); err != nil {
+						if _, err := tx.ExecContext(ctx, `UPDATE extracto_linea SET huella_extracto=? WHERE id=?`, huellas[i], x.id); err != nil {
 							return res, err
 						}
 						res.YaPorAlerta++
 					default:
 						res.Posibles = append(res.Posibles, f)
 					}
+					break
 				}
 			}
-			if decidida {
+		}
+		for i, f := range fs {
+			if listas[i] {
 				continue
 			}
+			h := huellas[i]
 			estado := "por_revisar"
 			if f.Sentido > 0 && cuentasVentas[clave] && (f.Tipo == "extracto" || f.Tipo == "venta_datafono") {
 				estado = "venta_dia"

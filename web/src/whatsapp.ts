@@ -26,12 +26,12 @@ const fila = (m: Mensaje, valor: Node | string) => h("button", { class: "row", o
     h("div", { class: "s" }, m.parecidos?.length ? "Puede que ya esté registrado" : `${m.autor}, ${cuando(m.enviado)}`)),
   valor);
 
-/** Sección de "Por revisar" con los gastos que llegaron por el grupo. */
-export async function seccionGrupo(): Promise<HTMLElement | string> {
+/** Parte de Conciliar con los gastos que llegaron por el grupo. */
+export async function seccionGrupo(): Promise<{ nodo: HTMLElement | string; pendientes: number }> {
   const r = await api<{ instalado: boolean; pendientes: Mensaje[]; revisados: Mensaje[] }>("GET", "/api/whatsapp/mensajes");
-  if (!r.instalado && !r.pendientes.length && !r.revisados.length) return "";
+  if (!r.instalado && !r.pendientes.length && !r.revisados.length) return { nodo: "", pendientes: 0 };
   const estados: Record<string, string> = { contexto: "Sin gasto", descartado: "Descartado", registrado: "Registrado" };
-  return h("div", {},
+  const nodo = h("div", {},
     h("h2", { class: "sec" }, "Gastos del grupo de WhatsApp", h("small", {}, r.pendientes.length ? `${r.pendientes.length} por revisar` : "")),
     h("div", { class: "group" }, r.pendientes.length
       ? r.pendientes.map((m) => fila(m, h("div", { class: "v" }, m.lectura?.monto ? pesos(m.lectura.monto) : h("small", {}, "Sin valor"))))
@@ -42,6 +42,7 @@ export async function seccionGrupo(): Promise<HTMLElement | string> {
         h("p", { class: "foot" }, "Los que no traían un gasto, los descartados y los registrados. Si alguno sí era un gasto, ábrelo y devuélvelo a la lista."),
         h("div", { class: "group" }, r.revisados.map((m) => fila(m, h("div", { class: "v" }, h("small", {}, estados[m.estado] ?? "")))))));
     } }, "Ver mensajes ya vistos") : "");
+  return { nodo, pendientes: r.pendientes.length };
 }
 
 function abrirMensaje(m: Mensaje) {
@@ -96,7 +97,6 @@ export function seccionWhatsApp() {
         h("div", { class: "s" }, activos.length ? "Grupo que se lee" : "Hasta que lo elijas no se lee nada")), icon("right")));
     caja.replaceChildren(h("div", { class: "group" }, filas),
       h("p", { class: "foot" }, "Solo lee los grupos que elijas. No responde, no envía y no marca mensajes como leídos."));
-    caja.querySelectorAll(".row > svg:last-child").forEach((s) => s.classList.add("chev"));
   };
   api<Estado>("GET", "/api/whatsapp/estado").then(pintar).catch((e: any) => caja.replaceChildren(h("div", { class: "group" }, h("div", { class: "field" }, h("span", { class: "l" }, e.message)))));
   return caja;
@@ -141,7 +141,7 @@ async function elegirGrupos(e: Estado, alTerminar: (e: Estado) => void) {
 
 function opciones(_e: Estado, alTerminar: (e: Estado) => void) {
   const close = sheet("Celular conectado", h("div", { class: "stack-gap" },
-    h("p", { class: "foot" }, "Al desconectarlo se deja de leer el grupo. Lo que ya llegó a Por revisar se conserva."),
+    h("p", { class: "foot" }, "Al desconectarlo se deja de leer el grupo. Lo que ya llegó a Conciliar se conserva."),
     h("button", { class: "pill big", onclick: async () => {
       try { alTerminar(await api<Estado>("POST", "/api/whatsapp/desvincular")); toast("Celular desconectado"); close(); }
       catch (err: any) { toast(err.message, true); }

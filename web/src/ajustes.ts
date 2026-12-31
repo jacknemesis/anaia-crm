@@ -1,6 +1,6 @@
 // Bolsillos (utilidades por socia) y Ajustes (porcentajes, saldos de arranque,
 // categorías, usuarios). Solo socias.
-import { h, api, pesos, tile, toast, inputPesos, leerPesos, sheet, inputPIN, pinNuevo } from "./lib";
+import { h, api, pesos, tile, toast, inputPesos, leerPesos, sheet, inputPIN, pinNuevo, plural, diaCorto, fechaLarga } from "./lib";
 import { icon, estiloBolsillo, estiloCuenta } from "./icons";
 import { state, refrescar, cargarCatalogo, Categoria } from "./state";
 import { seccionWhatsApp, seccionCorreo } from "./whatsapp";
@@ -25,91 +25,243 @@ export async function vistaBolsillos(root: HTMLElement) {
     h("p", { class: "foot" }, "Para pagar el diezmo, la deuda o usar la reinversión: Registrar → De un bolsillo."));
 }
 
+// ---------- Ajustes: un menú y una sola cosa a la vez ----------
+
+type Seccion = { id: string; nombre: string; ico: string; color: string; estado: string; mal?: boolean; explica: string; cuerpo: () => Node };
+let subPintada = "";
+
 export async function vistaAjustes(root: HTMLElement) {
-  const a = await api("GET", "/api/ajustes");
-  const guardarCfg = async (body: any, msg: string) => {
-    try { await api("PUT", "/api/ajustes/config", body); toast(msg); } catch (e: any) { toast(e.message, true); }
-  };
+  const nada = () => null;
+  const [a, wa, correo, buzon] = await Promise.all([api("GET", "/api/ajustes"),
+    api("GET", "/api/whatsapp/estado").catch(nada), api("GET", "/api/correo").catch(nada), api("GET", "/api/buzon").catch(nada)]);
+  const sub = location.hash.split("/")[2] ?? "";
+  const activos = a.usuarios.filter((u: any) => u.activo).length;
+  const cats = a.categorias.filter((c: Categoria) => c.activa).length;
+  const grupo = wa?.grupos?.find((g: any) => g.activo)?.nombre;
+  const conPin = a.config.requiere_pin === "true";
 
-  // Socias y porcentajes
-  const pcts = a.socios.map((s: any) => {
-    const inp = h("input", { inputmode: "decimal", "aria-label": `Porcentaje de ${s.nombre}`, placeholder: "Sin definir", value: s.pct_bp != null ? String(s.pct_bp / 100).replace(".", ",") : "" });
-    return { s, inp };
-  });
-  const sumaTxt = h("span", { class: "num" });
-  const sumar = () => {
-    const t = pcts.reduce((x: number, p: any) => x + (parseFloat(p.inp.value.replace(",", ".")) || 0), 0);
-    sumaTxt.textContent = `Suman ${t.toLocaleString("es-CO")} %`;
-    sumaTxt.className = "num " + (Math.abs(t - 100) < 0.001 ? "pos" : "neg");
-  };
-  pcts.forEach((p: any) => p.inp.addEventListener("input", sumar));
-  sumar();
-  const guardarPcts = async () => {
-    try {
-      for (const p of pcts) {
-        const v = parseFloat(p.inp.value.replace(",", "."));
-        await api("PUT", `/api/ajustes/socios/${p.s.id}`, { pct_bp: isNaN(v) ? null : Math.round(v * 100), sueldo_mensual: p.s.sueldo_mensual });
-      }
-      toast("Porcentajes guardados");
-    } catch (e: any) { toast(e.message, true); }
-  };
-  const diezmo = h("input", { inputmode: "decimal", id: "cfg-diezmo", value: String(Number(a.config.diezmo_pct_bp) / 100).replace(".", ",") });
-  const corte = h("input", { type: "date", id: "cfg-corte", value: a.config.fecha_corte });
+  const grupos: [string, Seccion[]][] = [
+    ["El spa", [
+      { id: "equipo", nombre: "Equipo y entrada", ico: "user", color: "rose", estado: `${plural(activos, "persona", "personas")}, ${conPin ? "con PIN" : "sin PIN"}`, mal: !conPin, explica: "Quién entra y qué puede ver.", cuerpo: () => equipo(a) },
+      { id: "reparto", nombre: "Reparto y diezmo", ico: "heart", color: "lav", estado: `Diezmo ${pct(Number(a.config.diezmo_pct_bp))} %`, explica: "Cómo se parte lo que queda al cerrar el mes.", cuerpo: () => reparto(a) },
+      { id: "categorias", nombre: "Categorías de gasto", ico: "tag", color: "peach", estado: plural(cats, "en uso", "en uso"), explica: "En qué se clasifica cada gasto al registrarlo.", cuerpo: () => categorias(a) },
+      { id: "arranque", nombre: "Saldos de arranque", ico: "scale", color: "butter", estado: `Desde el ${diaCorto(a.config.fecha_corte)}`, explica: "Con cuánto empezó cada cuenta. Todo lo demás se calcula desde aquí.", cuerpo: () => arranque(a) },
+    ]],
+    ["Lo que llega solo", [
+      { id: "banco", nombre: "Alertas del banco", ico: "bank", color: "sky", estado: buzon?.error ? "Hay que revisarlo" : buzon?.conectado ? "Conectado" : "Sin conectar", mal: !!buzon?.error, explica: "Los avisos de Bancolombia y Bold que llegan al Gmail del spa.", cuerpo: () => seccionBuzon(buzon) },
+      { id: "whatsapp", nombre: "Grupo de WhatsApp", ico: "list", color: "mint", estado: wa?.estado === "conectado" ? grupo ?? "Falta elegir el grupo" : "Sin conectar", explica: "Los gastos y fotos que reportan en el grupo.", cuerpo: seccionWhatsApp },
+      { id: "correo", nombre: "Correo de avisos", ico: "share", color: "lav", estado: correo?.conectado ? (correo.aviso ? "Aviso diario encendido" : "Conectado") : "Sin conectar", explica: "Un recordatorio por correo si quedan gastos por revisar.", cuerpo: seccionCorreo },
+      { id: "ia", nombre: "Lectura con IA", ico: "eye", color: "butter", estado: state.cat!.lectura ? "Encendida" : "Apagada", explica: "Lee las capturas, los PDF y las fotos de recibos.", cuerpo: lecturaIA },
+    ]],
+  ];
+  const todas = grupos.flatMap(([, xs]) => xs);
+  // En el computador siempre hay algo abierto; en el celular primero se ve la lista.
+  const actual = todas.find((x) => x.id === sub) ?? todas[0];
+  const cambio = subPintada !== actual.id;
+  subPintada = actual.id;
 
-  // Saldos de arranque
-  const iniC = a.cuentas.map((c: any) => ({ c, inp: inputPesos({ "aria-label": `Saldo inicial ${c.nombre}` }, c.saldo_inicial) }));
-  const iniB = a.bolsillos.map((b: any) => ({ b, inp: inputPesos({ "aria-label": `Saldo inicial ${b.nombre}` }, b.saldo_inicial) }));
-  const guardarIni = async () => {
-    const cuentas: any = {}, bolsillos: any = {};
-    iniC.forEach((x: any) => (cuentas[x.c.id] = leerPesos(x.inp.value)));
-    iniB.forEach((x: any) => (bolsillos[x.b.id] = leerPesos(x.inp.value)));
-    try { await api("PUT", "/api/ajustes/saldos-iniciales", { cuentas, bolsillos }); toast("Saldos de arranque guardados"); await cargarCatalogo(); }
-    catch (e: any) { toast(e.message, true); }
-  };
-
+  root.classList.toggle("con-sub", !!sub);
   root.replaceChildren(
-    h("header", { class: "head" }, h("div", {}, h("h1", {}, "Ajustes"), h("p", {}, "Reglas del reparto, arranque y equipo"))),
-    h("div", { class: "split two" },
-      h("div", {},
-        h("h2", { class: "sec", style: "margin-top:0" }, "Reparto entre socias", sumaTxt),
-        h("div", { class: "group" }, pcts.map((p: any) => h("div", { class: "field" }, h("span", { class: "l" }, p.s.nombre), p.inp, "%"))),
-        h("p", { class: "foot" }, "Pendiente confirmar los porcentajes exactos con el Excel actual."),
-        h("button", { class: "pill sm", style: "margin:8px 4px 0", onclick: guardarPcts }, "Guardar porcentajes"),
+    h("header", { class: "head" }, h("div", {}, h("h1", {}, "Ajustes"))),
+    h("div", { class: "ajustes", "data-sub": sub },
+      h("nav", { class: "menu", "aria-label": "Ajustes" }, grupos.map(([t, xs]) => [h("h2", {}, t),
+        h("div", { class: "group" }, xs.map((x) => h("button", { class: "row", "aria-current": x === actual ? "true" : null, onclick: () => (location.hash = `#/ajustes/${x.id}`) },
+          tile(x.ico, x.color), h("div", { class: "txt" }, h("div", { class: "t" }, x.nombre), h("div", { class: "s" + (x.mal ? " neg" : "") }, x.estado)), icon("right"))))])),
+      h("section", { class: "panel-aj" + (cambio ? " entra" : ""), "aria-label": actual.nombre },
+        h("button", { class: "volver", onclick: () => (location.hash = "#/ajustes") }, icon("left"), "Ajustes"),
+        h("header", {}, h("h2", {}, actual.nombre), h("p", {}, actual.explica)),
+        actual.cuerpo())));
+  if (cambio && sub) window.scrollTo(0, 0);
+}
 
-        h("h2", { class: "sec" }, "Reglas"),
-        h("div", { class: "group" },
-          h("div", { class: "field" }, h("label", { for: "cfg-diezmo" }, "Diezmo"), diezmo, "%"),
-          h("div", { class: "field" }, h("label", { for: "cfg-corte" }, "Fecha de corte"), corte)),
-        h("button", { class: "pill sm", style: "margin:8px 4px 0", onclick: () => {
-          const d = parseFloat(diezmo.value.replace(",", "."));
-          if (isNaN(d) || d < 0 || d > 100) return toast("El diezmo va entre 0 y 100 %.", true);
-          guardarCfg({ diezmo_pct_bp: String(Math.round(d * 100)), fecha_corte: corte.value }, "Reglas guardadas");
-        } }, "Guardar reglas"),
+const pct = (bp: number) => String(bp / 100).replace(".", ",");
+const leerPct = (v: string) => parseFloat(v.replace(",", "."));
 
-        h("h2", { class: "sec" }, "Saldos de arranque", h("small", {}, "Al día de corte")),
-        h("div", { class: "group" }, iniC.map((x: any) => { const [ic, col] = estiloCuenta[x.c.clave] ?? ["wallet", "sky"]; return h("div", { class: "row" }, tile(ic, col), h("div", { class: "txt t" }, x.c.nombre), x.inp); })),
-        h("div", { class: "group", style: "margin-top:10px" }, iniB.map((x: any) => { const [ic, col] = estiloBolsillo[x.b.clave] ?? ["pocket", "lav"]; return h("div", { class: "row" }, tile(ic, col), h("div", { class: "txt t" }, x.b.nombre), x.inp); })),
-        h("button", { class: "pill sm", style: "margin:8px 4px 0", onclick: guardarIni }, "Guardar saldos de arranque")),
+function equipo(a: any) {
+  const roles: Record<string, string> = { socia: "Socia", staff: "Planta", turno: "Turno" };
+  return h("div", {},
+    h("div", { class: "group" }, a.usuarios.map((u: any) => h("button", { class: "row", onclick: () => editarUsuario(u) },
+      h("span", { class: `avatar sm ${u.rol === "socia" ? "rose" : u.rol === "staff" ? "sky" : "mint"}` }, u.nombre[0]),
+      h("div", { class: "txt" }, h("div", { class: "t" }, u.nombre), h("div", { class: "s" }, [roles[u.rol], u.activo ? "" : "no puede entrar", u.pin_definido ? "" : "sin PIN"].filter(Boolean).join(", "))),
+      icon("right")))),
+    h("div", { class: "botonera" }, h("button", { class: "pill sm", onclick: () => editarUsuario() }, icon("plus"), "Agregar persona")),
+    h("h2", { class: "sec" }, "Entrada"),
+    seccionPIN(a));
+}
 
-      h("div", {},
-        h("h2", { class: "sec", style: "margin-top:0" }, "Categorías de gasto", h("button", { class: "pill sm", onclick: () => editarCategoria() }, icon("plus"), "Nueva")),
-        h("div", { class: "group" }, a.categorias.map((c: Categoria) => h("button", { class: "row", onclick: () => editarCategoria(c) },
-          tile(c.tipo_mov === "gasto" ? "tag" : c.tipo_mov === "comision_bold" ? "card" : "bank", c.activa ? "peach" : "butter"),
-          h("div", { class: "txt" }, h("div", { class: "t" }, c.nombre),
-            h("div", { class: "s" }, [c.activa ? "" : "Inactiva", c.es_fijo_mensual ? "Fijo mensual" : "", c.regla_mes === "anterior" ? "Va al mes anterior" : "", c.regla_mes === "cupo" ? "Vale de sueldo" : "", c.tope_mensual ? `Sueldo ${pesos(c.tope_mensual)}` : "", c.monto_fijo ? `Fijo ${pesos(c.monto_fijo)} al mes` : ""].filter(Boolean).join(", ") || "Variable")),
-          icon("right")))),
-        h("h2", { class: "sec" }, "Grupo de WhatsApp"),
-        seccionWhatsApp(),
-        h("h2", { class: "sec" }, "Correo de avisos"),
-        seccionCorreo(),
-        h("h2", { class: "sec" }, "Entrada con PIN"),
-        seccionPIN(a),
-        h("h2", { class: "sec" }, "Equipo", h("button", { class: "pill sm", onclick: () => editarUsuario() }, icon("plus"), "Persona")),
-        h("div", { class: "group" }, a.usuarios.map((u: any) => h("button", { class: "row", onclick: () => editarUsuario(u) },
-          h("span", { class: `avatar sm ${u.rol === "socia" ? "rose" : u.rol === "staff" ? "sky" : "mint"}` }, u.nombre[0]),
-          h("div", { class: "txt" }, h("div", { class: "t" }, u.nombre), h("div", { class: "s" }, ({ socia: "Socia", staff: "Planta", turno: "Turno" } as any)[u.rol] + (u.activo ? "" : " · Inactiva") + (u.pin_definido ? "" : " · Sin PIN propio"))),
-          icon("right")))))));
-  root.querySelectorAll(".row > svg:last-child").forEach((s) => s.classList.add("chev"));
+function reparto(a: any) {
+  const campo = (valor: string, attrs: any) => h("input", { inputmode: "decimal", placeholder: "0", value: valor, ...attrs });
+  const diezmo = campo(pct(Number(a.config.diezmo_pct_bp)), { id: "cfg-diezmo" });
+  const socias = a.socios.map((s: any) => ({ s, inp: campo(s.pct_bp != null ? pct(s.pct_bp) : "", { id: `so-${s.id}` }) }));
+  const partes = h("div", { class: "partes", "aria-hidden": "true" });
+  const suma = h("p", { class: "foot", "aria-live": "polite" });
+  const guardar = h("button", { class: "pill primary guardar" }, "Guardar reparto");
+  const leer = () => ({ d: leerPct(diezmo.value), ps: socias.map((x: any) => leerPct(x.inp.value) || 0) as number[] });
+  const pintar = () => {
+    const { d, ps } = leer();
+    const total = ps.reduce((x, y) => x + y, 0);
+    const resto = 100 - (d || 0);
+    partes.replaceChildren(...[["Diezmo", d || 0, "mint"], ...socias.map((x: any, i: number) => [x.s.nombre, resto * ps[i] / 100, ["rose", "lav"][i % 2]])]
+      .filter(([, v]) => (v as number) > 0).map(([n, v, c]) => h("i", { class: c as string, style: `flex:${v}` }, n as string)));
+    const bien = Math.abs(total - 100) < 0.001;
+    suma.textContent = bien ? "Las partes de las socias suman 100 %." : `Las partes de las socias suman ${total.toLocaleString("es-CO")} %. Deben sumar 100 %.`;
+    suma.className = "foot" + (bien ? "" : " neg");
+  };
+  [diezmo, ...socias.map((x: any) => x.inp)].forEach((i: HTMLInputElement) => i.addEventListener("input", pintar));
+  pintar();
+  guardar.addEventListener("click", async () => {
+    const { d, ps } = leer();
+    if (isNaN(d) || d < 0 || d > 100) return toast("El diezmo va entre 0 y 100 %.", true);
+    if (Math.abs(ps.reduce((x, y) => x + y, 0) - 100) >= 0.001) return toast("Las partes de las socias deben sumar 100 %.", true);
+    guardar.disabled = true;
+    try {
+      const bp = String(Math.round(d * 100));
+      if (bp !== a.config.diezmo_pct_bp) await api("PUT", "/api/ajustes/config", { diezmo_pct_bp: bp });
+      for (const [i, x] of socias.entries()) {
+        const v = Math.round(ps[i] * 100);
+        if (v !== x.s.pct_bp) await api("PUT", `/api/ajustes/socios/${x.s.id}`, { pct_bp: v, sueldo_mensual: x.s.sueldo_mensual });
+      }
+      toast("Reparto guardado");
+      refrescar();
+    } catch (e: any) { toast(e.message, true); guardar.disabled = false; }
+  });
+  const fila = (id: string, n: string, i: Node) => h("div", { class: "field" }, h("label", { for: id }, n), h("span", { class: "campo-pct" }, i, "%"));
+  return h("div", {}, partes,
+    h("h2", { class: "sec" }, "Primero se aparta"),
+    h("div", { class: "group" }, fila("cfg-diezmo", "Diezmo", diezmo)),
+    h("h2", { class: "sec" }, "Lo que queda se reparte"),
+    h("div", { class: "group" }, socias.map((x: any) => fila(`so-${x.s.id}`, x.s.nombre, x.inp))), suma,
+    guardar,
+    h("p", { class: "foot" }, "Vale para los próximos cierres. Los meses ya cerrados no cambian."));
+}
+
+function categorias(a: any) {
+  const detalle = (c: Categoria) => [c.monto_fijo ? `${pesos(c.monto_fijo)} cada mes` : c.es_fijo_mensual ? "Una vez al mes" : "",
+    c.regla_mes === "anterior" ? "cuenta en el mes anterior" : "", c.regla_mes === "cupo" ? `vale de sueldo${c.tope_mensual ? ` hasta ${pesos(c.tope_mensual)}` : ""}` : c.tope_mensual ? `tope ${pesos(c.tope_mensual)}` : ""].filter(Boolean).join(", ") || "Variable";
+  const fila = (c: Categoria) => h("button", { class: "row", onclick: () => editarCategoria(c) },
+    tile(c.tipo_mov === "gasto" ? "tag" : c.tipo_mov === "comision_bold" ? "card" : "bank", c.activa ? "peach" : "butter"),
+    h("div", { class: "txt" }, h("div", { class: "t" }, c.nombre), h("div", { class: "s" }, detalle(c))), icon("right"));
+  const porGrupo = new Map<string, Categoria[]>();
+  for (const c of a.categorias as Categoria[]) if (c.activa) { const g = c.grupo || c.nombre; porGrupo.set(g, [...(porGrupo.get(g) ?? []), c]); }
+  const varias = [...porGrupo].filter(([, xs]) => xs.length > 1), solas = [...porGrupo].filter(([, xs]) => xs.length === 1).flatMap(([, xs]) => xs);
+  const quietas = (a.categorias as Categoria[]).filter((c) => !c.activa);
+  return h("div", {},
+    h("button", { class: "pill sm", onclick: () => editarCategoria() }, icon("plus"), "Nueva categoría"),
+    varias.map(([g, xs]) => [h("h2", { class: "sec" }, g), h("div", { class: "group" }, xs.map(fila))]),
+    solas.length ? [h("h2", { class: "sec" }, varias.length ? "Otras" : "En uso"), h("div", { class: "group" }, solas.map(fila))] : "",
+    quietas.length ? h("details", { class: "grupo-gasto", style: "margin-top:20px" }, h("summary", { class: "row plain" }, h("div", { class: "txt t" }, `${plural(quietas.length, "categoría que ya no se usa", "categorías que ya no se usan")}`)),
+      h("div", { class: "group" }, quietas.map(fila))) : "");
+}
+
+/** Se ven quietos. Cambiarlos mueve todos los saldos, así que se confirma con el antes y el después. */
+function arranque(a: any) {
+  const caja = h("div", {});
+  const filas = [
+    ...a.cuentas.map((x: any) => ({ x, de: "cuentas", est: estiloCuenta[x.clave] ?? ["wallet", "sky"] })),
+    ...a.bolsillos.map((x: any) => ({ x, de: "bolsillos", est: estiloBolsillo[x.clave] ?? ["pocket", "lav"] }))];
+  const lista = (de: string, valor: (f: any) => Node) => h("div", { class: "group saldos" }, filas.filter((f) => f.de === de).map((f) =>
+    h("div", { class: "row" }, tile(f.est[0], f.est[1]), h("div", { class: "txt t" }, f.x.nombre), valor(f))));
+  const ver = () => {
+    const v = (f: any) => h("div", { class: "v" }, pesos(f.x.saldo_inicial));
+    caja.replaceChildren(
+      h("div", { class: "group" }, h("div", { class: "field" }, h("span", { class: "l" }, "Las cuentas empiezan el"), h("span", { class: "dato" }, fechaLarga(a.config.fecha_corte)))),
+      h("h2", { class: "sec" }, "Cuentas"), lista("cuentas", v), h("h2", { class: "sec" }, "Bolsillos"), lista("bolsillos", v),
+      h("div", { class: "botonera" }, h("button", { class: "pill", onclick: editar }, icon("lock"), "Cambiar saldos de arranque")),
+      h("p", { class: "foot" }, "Están quietos a propósito: un cambio aquí mueve el saldo de hoy de esa cuenta."));
+  };
+  const editar = () => {
+    const corte = h("input", { type: "date", id: "cfg-corte", value: a.config.fecha_corte });
+    const inps = new Map<any, HTMLInputElement>(filas.map((f) => [f, inputPesos({ "aria-label": `Saldo de arranque de ${f.x.nombre}` }, f.x.saldo_inicial)]));
+    caja.replaceChildren(
+      h("div", { class: "group" }, h("div", { class: "field" }, h("label", { for: "cfg-corte" }, "Las cuentas empiezan el"), corte)),
+      h("h2", { class: "sec" }, "Cuentas"), lista("cuentas", (f) => inps.get(f)!), h("h2", { class: "sec" }, "Bolsillos"), lista("bolsillos", (f) => inps.get(f)!),
+      h("div", { class: "botonera" }, h("button", { class: "pill primary", onclick: () => confirmar(corte.value, inps) }, "Revisar cambios"), h("button", { class: "pill", onclick: ver }, "Cancelar")));
+  };
+  const confirmar = (corte: string, inps: Map<any, HTMLInputElement>) => {
+    if (!corte) return toast("Escribe desde qué día empiezan las cuentas.", true);
+    const cambios = filas.map((f) => ({ f, nuevo: leerPesos(inps.get(f)!.value) })).filter((c) => c.nuevo !== c.f.x.saldo_inicial);
+    const otraFecha = corte !== a.config.fecha_corte;
+    if (!cambios.length && !otraFecha) { toast("No cambiaste nada"); return ver(); }
+    const ok = h("button", { class: "pill primary big", onclick: async () => {
+      ok.disabled = true;
+      try {
+        const cuerpo: any = { cuentas: {}, bolsillos: {} };
+        cambios.forEach((c) => (cuerpo[c.f.de][c.f.x.id] = c.nuevo));
+        if (cambios.length) await api("PUT", "/api/ajustes/saldos-iniciales", cuerpo);
+        if (otraFecha) await api("PUT", "/api/ajustes/config", { fecha_corte: corte });
+        toast("Saldos de arranque guardados"); close(); await cargarCatalogo(); refrescar();
+      } catch (e: any) { toast(e.message, true); ok.disabled = false; }
+    } }, "Sí, cambiar");
+    const close = sheet("¿Cambiar el arranque?", h("div", { class: "stack-gap" },
+      h("div", { class: "group" },
+        otraFecha ? h("div", { class: "row plain" }, h("div", { class: "txt" }, h("div", { class: "t" }, "Fecha en que empiezan"), h("div", { class: "s" }, `Antes, ${diaCorto(a.config.fecha_corte)}`)), h("div", { class: "v" }, diaCorto(corte))) : "",
+        cambios.map((c) => h("div", { class: "row plain" }, h("div", { class: "txt" }, h("div", { class: "t" }, c.f.x.nombre), h("div", { class: "s" }, `Antes, ${pesos(c.f.x.saldo_inicial)}`)), h("div", { class: "v" }, pesos(c.nuevo))))),
+      h("p", { class: "foot" }, "El saldo de hoy de cada una se mueve en la misma diferencia. Los movimientos registrados no cambian."), ok));
+  };
+  ver();
+  return caja;
+}
+
+function seccionBuzon(inicial: any) {
+  const caja = h("div", {});
+  const con = async (b: HTMLButtonElement, f: () => Promise<void>) => { b.disabled = true; try { await f(); } catch (e: any) { toast(e.message, true); } finally { b.disabled = false; } };
+  const formulario = (b: any) => {
+    const correo = h("input", { id: "bz-c", inputmode: "email", autocapitalize: "none", autocomplete: "off", placeholder: "correo@gmail.com", value: b?.correo ?? "" });
+    const clave = h("input", { id: "bz-k", type: "password", autocomplete: "off", placeholder: "16 letras" });
+    const desde = h("input", { id: "bz-d", type: "date", value: b?.desde ?? state.cat!.hoy, max: state.cat!.hoy });
+    const cuatro = (id: string, v?: string) => h("input", { id, inputmode: "numeric", maxlength: 4, placeholder: "Últimos 4 números", value: v ?? "" });
+    const tb = cuatro("bz-b", b?.term_bancolombia), to = cuatro("bz-o", b?.term_bold);
+    const ok = h("button", { class: "pill primary guardar", onclick: () => con(ok, async () => {
+      ok.textContent = "Probando con Google…";
+      try {
+        pintar(await api("PUT", "/api/buzon", { correo: correo.value.trim(), clave: clave.value, desde: desde.value, term_bancolombia: tb.value.trim(), term_bold: to.value.trim() }));
+        toast("Gmail conectado");
+        api("POST", "/api/buzon/leer").then(refrescar).catch((e: any) => toast(e.message, true));
+      } finally { ok.textContent = "Conectar Gmail"; }
+    }) }, "Conectar Gmail");
+    caja.replaceChildren(
+      h("h2", { class: "sec" }, "1. Pídele una contraseña a Google"),
+      h("p", { class: "foot" }, "Gmail no deja usar la contraseña normal. Entra a la cuenta del spa, activa la verificación en dos pasos y crea una contraseña de aplicación con el nombre Anaia."),
+      h("div", { class: "botonera" }, h("a", { class: "pill sm", href: "https://myaccount.google.com/apppasswords", target: "_blank", rel: "noopener" }, "Abrir Google")),
+      h("h2", { class: "sec" }, "2. Conéctala aquí"),
+      h("div", { class: "group" },
+        h("div", { class: "field" }, h("label", { for: "bz-c" }, "Gmail"), correo),
+        h("div", { class: "field" }, h("label", { for: "bz-k" }, "Contraseña de aplicación"), clave),
+        h("div", { class: "field" }, h("label", { for: "bz-b" }, "Cuenta Bancolombia"), tb),
+        h("div", { class: "field" }, h("label", { for: "bz-o" }, "Cuenta Bold"), to),
+        h("div", { class: "field" }, h("label", { for: "bz-d" }, "Leer alertas desde"), desde)),
+      ok,
+      h("p", { class: "foot" }, "El CRM solo pide los correos de Bancolombia y Bold, y no borra ni marca nada como leído. Pero esa contraseña, por sí sola, sirve para abrir todo el buzón: se guarda cifrada, no se vuelve a mostrar y puedes quitarla desde Google cuando quieras."));
+  };
+  const pintar = (b: any) => {
+    if (!b?.conectado) return formulario(b);
+    const leer = h("button", { class: "pill sm", onclick: () => con(leer, async () => { const n = await api("POST", "/api/buzon/leer"); toast(n.nuevos ? plural(n.nuevos, "alerta nueva", "alertas nuevas") : "No hay alertas nuevas"); refrescar(); }) }, "Leer ahora");
+    const quitar = h("button", { class: "pill sm riesgo", onclick: () => con(quitar, async () => { pintar(await api("DELETE", "/api/buzon")); toast("Gmail desconectado"); refrescar(); }) }, "Desconectar");
+    const dato = (k: string, v: string) => h("div", { class: "field" }, h("span", { class: "l" }, k), h("span", { class: "dato" }, v));
+    caja.replaceChildren(
+      b.error ? h("div", { class: "lock", style: "margin-bottom:14px" }, icon("alert"), b.error) : "",
+      h("div", { class: "group" }, dato("Gmail", b.correo),
+        dato("Última lectura", b.leido ? new Date(b.leido).toLocaleString("es-CO", { timeZone: "America/Bogota", day: "numeric", month: "short", hour: "numeric", minute: "2-digit" }) : "Todavía no"),
+        dato("Lee desde", diaCorto(b.desde)), dato("Cuentas del spa", `Bancolombia ${b.term_bancolombia}, Bold ${b.term_bold}`)),
+      h("div", { class: "botonera" }, leer, h("button", { class: "pill sm", onclick: () => formulario(b) }, "Cambiar datos"), quitar),
+      h("p", { class: "foot" }, "Lee cada dos minutos. Cada alerta aparece en Conciliar y se cruza con lo registrado; ninguna crea gastos ni ventas. Al desconectarlo se borra la contraseña y se conserva lo que ya llegó."));
+  };
+  pintar(inicial);
+  return caja;
+}
+
+function lecturaIA() {
+  const si = state.cat!.lectura;
+  const fila = (ic: string, col: string, t: string, s: string) => h("div", { class: "row" }, tile(ic, col), h("div", { class: "txt" }, h("div", { class: "t" }, t), h("div", { class: "s larga" }, s)));
+  return h("div", {},
+    h("div", { class: "group" }, h("div", { class: "alert" }, tile(si ? "check" : "alert", si ? "mint" : "rose"), h("div", { class: "t" }, si ? "Encendida: el servidor tiene su llave de IA." : "Apagada: el servidor no tiene llave de IA. Se registra a mano y se suben CSV o Excel."))),
+    h("h2", { class: "sec" }, "Para qué se usa"),
+    h("div", { class: "group" },
+      fila("receipt", "peach", "Recibos y comprobantes", "Propone el valor, la fecha y a quién se pagó"),
+      fila("gallery", "sky", "Capturas y extractos en PDF", "Saca cada movimiento para cruzarlo en Conciliar"),
+      fila("list", "mint", "Mensajes del grupo", "Distingue un gasto de una conversación"),
+      fila("bank", "lav", "Alertas con formato nuevo", "Solo cuando el banco cambia el texto del correo")),
+    h("p", { class: "foot" }, "La IA propone y una socia decide. Nada de lo que lee entra a las cuentas sin revisarlo."));
 }
 
 function editarCategoria(c?: Categoria) {
@@ -119,13 +271,15 @@ function editarCategoria(c?: Categoria) {
   const activa = h("input", { type: "checkbox", class: "toggle", id: "cat-on", role: "switch", checked: c ? c.activa : true });
   const tope = inputPesos({ id: "cat-t", placeholder: "Sin tope" }, c?.tope_mensual ?? undefined);
   const montoFijo = inputPesos({ id: "cat-mf", placeholder: "No es fijo" }, c?.monto_fijo ?? undefined);
+  const grupos = [...new Set(state.cat!.categorias.map((x) => x.grupo).filter(Boolean))] as string[];
+  const dentro = h("select", { id: "cat-g" }, h("option", { value: "" }, "Ninguna"), grupos.map((g) => h("option", { value: g }, g)));
   const tipo = h("select", { id: "cat-tipo" }, [["gasto", "Gasto"], ["comision_bold", "Comisión Bold"], ["cargo_bancario", "Cargo bancario"]].map(([v, t]) => h("option", { value: v, selected: c?.tipo_mov === v }, t)));
   let close = () => {};
   const form = h("form", { class: "stack-gap", onsubmit: async (e: Event) => {
     e.preventDefault();
     try {
       await api("POST", "/api/ajustes/categorias", { id: c?.id ?? 0, nombre: nombre.value.trim(), es_fijo_mensual: fijo.checked,
-        regla_mes: c?.regla_mes === "cupo" ? "cupo" : anterior.checked ? "anterior" : "mismo", tope_mensual: leerPesos(tope.value) || null, tipo_mov: tipo.value, activa: activa.checked });
+        regla_mes: c?.regla_mes === "cupo" ? "cupo" : anterior.checked ? "anterior" : "mismo", tope_mensual: leerPesos(tope.value) || null, tipo_mov: tipo.value, activa: activa.checked, ...(c ? {} : { grupo: dentro.value }) });
       if (c && c.regla_mes !== "cupo" && leerPesos(montoFijo.value) !== (c.monto_fijo ?? 0))
         await api("PUT", `/api/ajustes/fijos/${c.id}`, { monto: leerPesos(montoFijo.value) });
       toast("Categoría guardada"); close(); await cargarCatalogo(); refrescar();
@@ -133,6 +287,7 @@ function editarCategoria(c?: Categoria) {
   } },
     h("div", { class: "group" },
       h("div", { class: "field" }, h("label", { for: "cat-n" }, "Nombre"), nombre),
+      c ? "" : h("div", { class: "field" }, h("label", { for: "cat-g" }, "Dentro de"), dentro),
       h("div", { class: "field" }, h("label", { for: "cat-tipo" }, "Se registra como"), tipo),
       c?.regla_mes === "cupo" ? h("div", { class: "field" }, h("label", { for: "cat-t" }, "Sueldo mensual"), tope)
         : h("div", { class: "field" }, h("label", { for: "cat-t" }, "Tope mensual"), tope),
@@ -186,7 +341,7 @@ function seccionPIN(a: any) {
     h("p", { class: activo ? "foot" : "foot neg" }, activo
       ? "Cada persona entra con su PIN de 6 a 8 números. Tras 5 intentos fallidos, su entrada se bloquea 15 minutos."
       : sinPin.length
-        ? `Sin PIN, cualquiera con el enlace entra como socia. Primero ponle un PIN de 6 a 8 números a: ${sinPin.join(", ")} (toca cada nombre en Equipo).`
+        ? `Sin PIN, cualquiera con el enlace entra como socia. Primero ponle un PIN de 6 a 8 números a: ${sinPin.join(", ")} (toca cada nombre).`
         : "Sin PIN, cualquiera con el enlace entra como socia. Enciéndelo antes de cargar datos reales."));
 }
 

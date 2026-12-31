@@ -1085,7 +1085,7 @@ func (s *Store) AnularMovimiento(ctx context.Context, id int64, motivo string, p
 			return err
 		}
 		if n > 0 {
-			return errors.New("ese registro ya está emparejado con el banco: deshaz el emparejamiento primero")
+			return errors.New("ese registro ya está cuadrado con el banco: en Conciliar, Cuadrados, ábrelo y separa la pareja primero")
 		}
 	}
 	// Romper referencias entre las dos filas de un traslado antes de borrar.

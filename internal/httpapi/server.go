@@ -565,11 +565,6 @@ func (s *Server) crearMovimiento(w http.ResponseWriter, r *http.Request) {
 			if err := cerrar(ctx, waID, u.ID); err != nil {
 				slog.Error("whatsapp: cerrar mensaje", "id", waID, "err", err)
 			}
-			if registrado {
-				if err := s.st.Conciliar(ctx); err != nil {
-					slog.Warn("conciliar", "err", err)
-				}
-			}
 		}()
 	}
 	// Todo pago por banco lleva la captura del comprobante.
@@ -589,6 +584,7 @@ func (s *Server) crearMovimiento(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	registrado = true
+	s.cruzar(r)
 	writeJSON(w, 201, map[string]any{"partes": partes})
 }
 
@@ -663,6 +659,7 @@ func (s *Server) traslado(w http.ResponseWriter, r *http.Request) {
 		failErr(w, err)
 		return
 	}
+	s.cruzar(r)
 	writeJSON(w, 201, map[string]bool{"ok": true})
 }
 
@@ -923,4 +920,12 @@ func (s *Server) static() http.Handler {
 		}
 		files.ServeHTTP(w, r)
 	})
+}
+
+// cruzar busca en lo que ya vio el banco la pareja de lo recién registrado. Si
+// falla no se pierde el registro: se vuelve a intentar con el siguiente.
+func (s *Server) cruzar(r *http.Request) {
+	if err := s.st.Conciliar(context.WithoutCancel(r.Context())); err != nil {
+		slog.Warn("conciliar", "err", err)
+	}
 }

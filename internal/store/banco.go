@@ -219,6 +219,9 @@ func (s *Store) ResolverLinea(ctx context.Context, id int64, accion string, m Nu
 		_, err := s.DB.ExecContext(ctx, `UPDATE extracto_linea SET estado_match='ignorada' WHERE id=?`, id)
 		return err
 	}
+	if accion == "soltar" {
+		return s.soltarLinea(ctx, id)
+	}
 	if estado == "emparejada" {
 		return errors.New("esa línea ya está emparejada")
 	}
@@ -235,4 +238,30 @@ func (s *Store) ResolverLinea(ctx context.Context, id int64, accion string, m Nu
 	}
 	_, err = s.DB.ExecContext(ctx, `UPDATE extracto_linea SET movimiento_id=?, estado_match='emparejada' WHERE id=?`, movID, id)
 	return err
+}
+
+// soltarLinea deshace una pareja (o un "ya revisado") para corregirla. El
+// movimiento no se toca: solo deja de figurar como conciliado.
+func (s *Store) soltarLinea(ctx context.Context, id int64) error {
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	var mov sql.NullInt64
+	if err := tx.QueryRowContext(ctx, `SELECT movimiento_id FROM extracto_linea WHERE id=? AND estado_match IN ('emparejada','ignorada') FOR UPDATE`, id).Scan(&mov); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return errors.New("ese movimiento del banco ya está por resolver")
+		}
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE extracto_linea SET movimiento_id=NULL, estado_match='por_revisar' WHERE id=?`, id); err != nil {
+		return err
+	}
+	if mov.Valid {
+		if _, err := tx.ExecContext(ctx, `UPDATE movimiento SET estado='pendiente' WHERE id=? AND estado='conciliado'`, mov.Int64); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
 }

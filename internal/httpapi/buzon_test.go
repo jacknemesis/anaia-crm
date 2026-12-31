@@ -202,7 +202,42 @@ func TestBuzon(t *testing.T) {
 			t.Fatalf("carga %d: %+v %v", i, r, err)
 		}
 	}
-	st.DB.Exec(`DELETE FROM extracto_linea WHERE monto=31000`)
+	// Dos pagos distintos del mismo día y valor en un solo archivo son dos; y al
+	// subirlo otra vez con uno nuevo antes, los que ya estaban se reconocen.
+	dos := func(ds ...string) (fs []extracto.Fila) {
+		for _, d := range ds {
+			fs = append(fs, extracto.Fila{Fecha: hoy.Format("2006-01-02"), Descripcion: d, Monto: 32000, Sentido: -1})
+		}
+		return
+	}
+	if r, err := st.GuardarExtracto(ctx, "bancolombia", dos("PAGO A", "PAGO B"), "extracto", 1); err != nil || r.Nuevas != 2 || len(r.Posibles) != 0 {
+		t.Fatalf("dos distintos: %+v %v", r, err)
+	}
+	if r, err := st.GuardarExtracto(ctx, "bancolombia", dos("PAGO C", "PAGO A", "PAGO B"), "extracto", 1); err != nil || r.Nuevas != 1 || r.Repetidas != 2 {
+		t.Fatalf("nuevo junto a los que ya estaban: %+v %v", r, err)
+	}
+	st.DB.Exec(`DELETE FROM extracto_linea WHERE monto IN (31000,32000)`)
+	// Un gasto registrado después del extracto se cuadra solo; se puede separar.
+	cat, cta := contar(`SELECT id FROM categoria_gasto WHERE nombre='Otros'`), contar(`SELECT id FROM cuenta WHERE clave='bancolombia'`)
+	st.DB.Exec(`DELETE FROM movimiento WHERE descripcion='prueba cruce'`)
+	linea := contar(`SELECT id FROM extracto_linea WHERE monto=5000`)
+	if _, err := st.Registrar(ctx, store.NuevoMovimiento{Tipo: "gasto", CuentaID: int64(cta), CategoriaID: int64(cat), Monto: 5000, FechaPago: hoy, Descripcion: "prueba cruce", RegistradoPor: 1}); err != nil {
+		t.Fatal(err)
+	}
+	pedir(201, "POST", "/api/traslados", m{"origen": cta, "destino": contar(`SELECT id FROM cuenta WHERE clave='caja'`), "monto": 1234, "descripcion": "prueba cruce"})
+	estado := func() (e string) {
+		st.DB.QueryRow(`SELECT CONCAT(e.estado_match,' ',COALESCE(m.estado,'')) FROM extracto_linea e LEFT JOIN movimiento m ON m.descripcion='prueba cruce' AND m.monto=5000 WHERE e.id=?`, linea).Scan(&e)
+		return
+	}
+	if e := estado(); e != "emparejada conciliado" {
+		t.Fatalf("no se cuadró al registrar: %s", e)
+	}
+	pedir(200, "POST", fmt.Sprintf("/api/conciliacion/%d", linea), m{"accion": "soltar"})
+	if e := estado(); e != "por_revisar pendiente" {
+		t.Fatalf("no se separó: %s", e)
+	}
+	st.DB.Exec(`UPDATE movimiento SET movimiento_relacionado_id=NULL WHERE descripcion='prueba cruce'`)
+	st.DB.Exec(`DELETE FROM movimiento WHERE descripcion='prueba cruce'`)
 	pedir(200, "DELETE", "/api/buzon", nil)
 	if contar(`SELECT COUNT(*) FROM alerta_buzon`) != 0 || contar(`SELECT COUNT(*) FROM extracto_linea`) != 3 {
 		t.Fatal("desconectar olvida la contraseña y conserva lo leído")

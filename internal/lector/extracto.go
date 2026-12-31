@@ -37,8 +37,9 @@ var esquemaExtracto = map[string]any{
 				"additionalProperties": false,
 			},
 		},
+		"visibles": map[string]any{"type": "integer", "description": "Cuántos movimientos se ven en total en el archivo, contados uno por uno."},
 	},
-	"required":             []string{"filas"},
+	"required":             []string{"filas", "visibles"},
 	"additionalProperties": false,
 }
 
@@ -50,8 +51,19 @@ Un valor con signo menos, en la columna de débitos o marcado como pago, compra,
 Si la captura no muestra el año, usa el del día de hoy, salvo que eso deje la fecha en el futuro: entonces usa el año anterior.
 No copies números de cuenta completos, claves dinámicas ni códigos de seguridad en ningún campo.`
 
-// LeerExtracto manda la captura o el PDF y devuelve los movimientos leídos.
+var errSinFilas = errors.New("no encontré movimientos en el archivo")
+
+// LeerExtracto manda la captura o el PDF y devuelve los movimientos leídos. A
+// veces la IA devuelve una lista vacía de una captura clara: se intenta otra vez.
 func (l *Lector) LeerExtracto(ctx context.Context, data []byte, mediaType string, hoy time.Time) (extracto.Lectura, error) {
+	lec, err := l.leerExtracto(ctx, data, mediaType, hoy)
+	if errors.Is(err, errSinFilas) {
+		lec, err = l.leerExtracto(ctx, data, mediaType, hoy)
+	}
+	return lec, err
+}
+
+func (l *Lector) leerExtracto(ctx context.Context, data []byte, mediaType string, hoy time.Time) (extracto.Lectura, error) {
 	if !l.Activo() {
 		return extracto.Lectura{}, ErrSinClave
 	}
@@ -100,6 +112,7 @@ func (l *Lector) LeerExtracto(ctx context.Context, data []byte, mediaType string
 			Saldo       int64  `json:"saldo"`
 			Confianza   int    `json:"confianza"`
 		} `json:"filas"`
+		Visibles int `json:"visibles"`
 	}
 	if err := json.Unmarshal([]byte(txt.String()), &out); err != nil {
 		return extracto.Lectura{}, errors.New("no se pudo leer el extracto")
@@ -122,6 +135,9 @@ func (l *Lector) LeerExtracto(ctx context.Context, data []byte, mediaType string
 		}
 		lec.Filas = append(lec.Filas, f)
 	}
+	if out.Visibles > len(out.Filas) {
+		lec.Avisos = append(lec.Avisos, fmt.Sprintf("Se ven %d movimientos y se leyeron %d: compara con la imagen, puede faltar alguno.", out.Visibles, len(out.Filas)))
+	}
 	if malas > 0 {
 		lec.Avisos = append(lec.Avisos, fmt.Sprintf("%d movimientos no se leyeron bien (sin fecha o sin valor) y no se incluyen.", malas))
 	}
@@ -129,7 +145,7 @@ func (l *Lector) LeerExtracto(ctx context.Context, data []byte, mediaType string
 		lec.Avisos = append(lec.Avisos, fmt.Sprintf("%d movimientos se leyeron con duda: revísalos contra la imagen.", dudosas))
 	}
 	if len(lec.Filas) == 0 {
-		return lec, errors.New("no encontré movimientos en el archivo")
+		return lec, errSinFilas
 	}
 	return lec, nil
 }

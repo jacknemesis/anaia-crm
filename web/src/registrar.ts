@@ -253,7 +253,7 @@ function opciones<T extends string>(lista: [T, string][], actual: () => T | "", 
 }
 
 /** Reduce la foto a JPEG de hasta 1800 px: sube rápido y la IA la puede leer. */
-async function aJPEG(f: File): Promise<File> {
+export async function aJPEG(f: File): Promise<File> {
   if (!f.type.startsWith("image/") || f.type === "image/gif") return f;
   try {
     const bmp = await createImageBitmap(f);
