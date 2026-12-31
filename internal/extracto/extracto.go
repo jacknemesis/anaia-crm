@@ -29,6 +29,7 @@ type Fila struct {
 	Saldo       *int64 `json:"saldo,omitempty"`
 	Confianza   int    `json:"confianza"` // 100 con reglas; la IA da su propio valor
 	Tipo        string `json:"tipo"`      // extracto | venta_datafono | comision_bold | deposito_bold
+	Forzar      bool   `json:"forzar,omitempty"` // una persona confirmó que no es la misma que ya estaba
 	Cuenta      string `json:"cuenta,omitempty"` // clave forzada por el formato (Bold → bold_datafono)
 }
 

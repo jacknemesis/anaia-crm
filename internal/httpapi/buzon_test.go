@@ -181,6 +181,28 @@ func TestBuzon(t *testing.T) {
 	if bc["clave"] != "bancolombia" || bc["salidas"] != float64(113000) || bc["lineas"] != float64(3) {
 		t.Fatalf("cuentas: %v", bc)
 	}
+	// El mismo pago en una captura, en el extracto y en otra captura con otra letra.
+	fila := func(desc string, forzar bool) []extracto.Fila {
+		return []extracto.Fila{{Fecha: hoy.Format("2006-01-02"), Descripcion: desc, Monto: 31000, Sentido: -1, Forzar: forzar}}
+	}
+	for i, x := range []struct {
+		desc, origen               string
+		forzar                     bool
+		nuevas, rep, otra, posible int
+	}{
+		{"Pago a Luz", "extracto_ia", false, 1, 0, 0, 0},
+		{"Pago a Luz", "extracto_ia", false, 0, 1, 0, 0},
+		{"PAGO PSE LUZ", "extracto", false, 0, 0, 1, 0},
+		{"PAGO PSE LUZ", "extracto", false, 0, 1, 0, 0},
+		{"Pago luz", "extracto_ia", false, 0, 0, 0, 1},
+		{"Pago luz", "extracto_ia", true, 1, 0, 0, 0},
+	} {
+		r, err := st.GuardarExtracto(ctx, "bancolombia", fila(x.desc, x.forzar), x.origen, 1)
+		if err != nil || r.Nuevas != x.nuevas || r.Repetidas != x.rep || r.YaPorAlerta != x.otra || len(r.Posibles) != x.posible {
+			t.Fatalf("carga %d: %+v %v", i, r, err)
+		}
+	}
+	st.DB.Exec(`DELETE FROM extracto_linea WHERE monto=31000`)
 	pedir(200, "DELETE", "/api/buzon", nil)
 	if contar(`SELECT COUNT(*) FROM alerta_buzon`) != 0 || contar(`SELECT COUNT(*) FROM extracto_linea`) != 3 {
 		t.Fatal("desconectar olvida la contraseña y conserva lo leído")
