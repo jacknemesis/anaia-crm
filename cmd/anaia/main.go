@@ -12,6 +12,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/jacknemesis/anaia-crm/internal/buzon"
 	"github.com/jacknemesis/anaia-crm/internal/correo"
 	"github.com/jacknemesis/anaia-crm/internal/httpapi"
 	"github.com/jacknemesis/anaia-crm/internal/lector"
@@ -75,9 +76,11 @@ func main() {
 		os.Exit(1)
 	}
 	api.SetCorreo(correo.Buzon{Servidor: env("ANAIA_SMTP", "smtp.hostinger.com:465"), Usuario: env("ANAIA_CORREO", "no-reply@anaiaspa.com")}, caja)
+	api.SetGmail(buzon.Gmail{Servidor: env("ANAIA_IMAP", "imap.gmail.com:993")})
 	api.SetWhatsApp(os.Getenv("ANAIA_WHATSAPP_URL"))
 	go api.SeguirWhatsApp(ctx)
 	go api.SeguirAvisos(ctx)
+	go api.SeguirBuzon(ctx)
 	srv := &http.Server{Addr: env("ANAIA_ADDR", ":8080"), Handler: api.Handler(), ReadHeaderTimeout: 10 * time.Second}
 	go func() {
 		<-ctx.Done()

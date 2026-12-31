@@ -40,6 +40,12 @@ func (s *Store) GuardarAlerta(ctx context.Context, l alertas.Linea, origen strin
 	if l.Sentido > 0 {
 		estado = "venta_dia"
 	}
+	// Si ese movimiento ya entró con un extracto, la alerta se le suma a esa
+	// línea en vez de crear otra: la plata se movió una sola vez.
+	ya, err := s.sumarAlExtracto(ctx, l)
+	if ya > 0 || err != nil {
+		return ya, err
+	}
 	res, err := s.DB.ExecContext(ctx, `INSERT INTO extracto_linea
 		(cuenta_id,fecha,descripcion,monto,sentido,fecha_hora,contraparte,tipo,referencia,origen,huella,estado_match)
 		SELECT id,?,?,?,?,?,?,?,?,?,?,? FROM cuenta WHERE clave=?`,
@@ -56,6 +62,32 @@ func (s *Store) GuardarAlerta(ctx context.Context, l alertas.Linea, origen strin
 		return 0, errors.New("la cuenta de la alerta no existe en la plataforma")
 	}
 	return id, s.Conciliar(ctx)
+}
+
+// sumarAlExtracto busca una línea de extracto de la misma cuenta, dirección,
+// valor y día que no tenga alerta. La marca con la huella de la alerta y guarda
+// la del extracto aparte, para que ninguna de las dos se vuelva a cargar.
+func (s *Store) sumarAlExtracto(ctx context.Context, l alertas.Linea) (int64, error) {
+	var n int
+	if err := s.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM extracto_linea WHERE huella=?`, l.Huella).Scan(&n); err != nil {
+		return 0, err
+	}
+	if n > 0 {
+		return 0, ErrLineaRepetida
+	}
+	var id int64
+	err := s.DB.QueryRowContext(ctx, `SELECT e.id FROM extracto_linea e JOIN cuenta c ON c.id=e.cuenta_id
+		WHERE c.clave=? AND e.sentido=? AND e.monto=? AND e.fecha=? AND e.origen LIKE 'extracto%' AND e.huella_extracto IS NULL
+		ORDER BY e.id LIMIT 1`, l.Cuenta, l.Sentido, l.Monto, l.FechaHora.Format("2006-01-02")).Scan(&id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, err
+	}
+	_, err = s.DB.ExecContext(ctx, `UPDATE extracto_linea SET huella_extracto=huella, huella=?, fecha_hora=? WHERE id=? AND huella_extracto IS NULL`,
+		l.Huella, l.FechaHora.Format("2006-01-02 15:04:05"), id)
+	return id, err
 }
 
 // Conciliar empareja lo que vio el banco (salidas, y entradas que no son

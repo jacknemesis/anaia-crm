@@ -101,7 +101,13 @@ func (s *Server) conciliacion(w http.ResponseWriter, r *http.Request) {
 		failErr(w, err)
 		return
 	}
-	writeJSON(w, 200, map[string]any{"mes": mes, "lineas": lineas, "dias": dias})
+	cuentas, err1 := s.st.CuentasBanco(r.Context(), mes)
+	sinBanco, err2 := s.st.RegistrosSinBanco(r.Context(), mes)
+	if err := errors.Join(err1, err2); err != nil {
+		failErr(w, err)
+		return
+	}
+	writeJSON(w, 200, map[string]any{"mes": mes, "lineas": lineas, "dias": dias, "cuentas": cuentas, "sin_banco": sinBanco})
 }
 
 // cargarAlerta: una socia pega el texto de una alerta (carga manual).

@@ -16,8 +16,10 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
+	"github.com/jacknemesis/anaia-crm/internal/buzon"
 	"github.com/jacknemesis/anaia-crm/internal/contable"
 	"github.com/jacknemesis/anaia-crm/internal/correo"
 	"github.com/jacknemesis/anaia-crm/internal/lector"
@@ -38,6 +40,8 @@ type Server struct {
 	whatsapp    string // dirección interna del servicio de WhatsApp; vacío = sin servicio
 	buzon       correo.Buzon
 	caja        *correo.Caja
+	gmail       buzon.Gmail
+	leyendo     sync.Mutex // una sola lectura del correo del banco a la vez
 }
 
 // SetDominio fija el dominio propio y si las demás direcciones van hacia él.
@@ -116,6 +120,12 @@ func (s *Server) Handler() http.Handler {
 	h("POST /api/whatsapp/desvincular", socias, s.puenteWA("POST", "/desvincular"))
 	h("POST /api/whatsapp/grupos/actualizar", socias, s.puenteWA("POST", "/grupos/actualizar"))
 	h("PUT /api/whatsapp/grupos", socias, s.puenteWA("PUT", "/grupos"))
+	// Alertas del banco que llegan al correo del spa (solo lectura).
+	h("GET /api/buzon", socias, s.verBuzon)
+	h("PUT /api/buzon", socias, s.conectarBuzon)
+	h("DELETE /api/buzon", socias, s.desconectarBuzon)
+	h("POST /api/buzon/leer", socias, s.leerBuzonAhora)
+	h("POST /api/buzon/correos/{id}", socias, s.resolverCorreoAlerta)
 	h("GET /api/correo", socias, s.verCorreo)
 	h("PUT /api/correo", socias, s.conectarCorreo)
 	h("DELETE /api/correo", socias, s.desconectarCorreo)
