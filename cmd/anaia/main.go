@@ -4,6 +4,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"os"
@@ -44,6 +45,16 @@ func main() {
 	if err := st.Migrate(ctx, os.Getenv("ANAIA_PIN_INICIAL")); err != nil {
 		slog.Error("migraciones", "err", err)
 		os.Exit(1)
+	}
+	// anaia enlace-pin <nombre>: enlace de un solo uso para poner un PIN olvidado.
+	if len(os.Args) == 3 && os.Args[1] == "enlace-pin" {
+		codigo, err := st.CrearEnlacePIN(ctx, os.Args[2])
+		if err != nil {
+			slog.Error("enlace", "err", err)
+			os.Exit(1)
+		}
+		fmt.Printf("https://%s/#/nuevo-pin/%s\n", env("ANAIA_DOMINIO", "localhost"), codigo)
+		return
 	}
 	uploads := env("ANAIA_UPLOADS", "./data/comprobantes")
 	if err := os.MkdirAll(uploads, 0o750); err != nil {

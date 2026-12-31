@@ -1,5 +1,5 @@
 // Arranque: inicio de sesión con PIN, estructura (barra lateral / pestañas) y rutas.
-import { h, api, sheet, tile, toast } from "./lib";
+import { h, api, sheet, tile, toast, pinNuevo } from "./lib";
 import { icon } from "./icons";
 import { state, cargarCatalogo, Usuario } from "./state";
 import { abrirRegistro } from "./registrar";
@@ -68,13 +68,15 @@ async function login() {
       try { await entrar(p); } catch (e: any) { toast(e.message, true); }
     } }, h("span", { class: `avatar ${colores[i % colores.length]}` }, p.nombre[0]), p.nombre))));
 
-  // Teclado de PIN: de 4 a 8 dígitos. No envía solo; se entra con el botón o Enter.
+  // Teclado de PIN: de 6 a 8 dígitos. No envía solo; se entra con el botón o Enter.
   const pin = (p: { id: number; nombre: string }) => {
-    let valor = "";
+    let valor = "", visible = false;
+    const ver = h("button", { type: "button", class: "ghost ver-pin", onclick: () => { visible = !visible; pintar(); } }, "Ver");
     const dots = h("div", { class: "dots", "aria-label": "PIN", "aria-live": "polite" });
     const ok = h("button", { type: "button", class: "pill primary", style: "margin:0 auto 18px;display:flex;min-width:160px", disabled: true, onclick: () => enviar() }, "Entrar");
     const pintar = () => {
-      dots.replaceChildren(...Array.from({ length: Math.max(6, valor.length) }, (_, i) => h("i", { class: i < valor.length ? "on" : "" })));
+      dots.replaceChildren(...Array.from({ length: Math.max(6, valor.length) }, (_, i) => h("i", { class: i < valor.length ? (visible ? "num" : "on") : "" }, visible ? valor[i] ?? "" : "")));
+      ver.textContent = visible ? "Ocultar" : "Ver números";
       ok.disabled = valor.length < 6;
     };
     const salir = () => { document.removeEventListener("keydown", teclado); elegir(); };
@@ -90,12 +92,13 @@ async function login() {
         dots.classList.remove("shake");
         void dots.offsetWidth;
         dots.classList.add("shake");
-        toast(e.status === 401 ? "PIN incorrecto" : e.message, true);
+        toast(e.message, true);
       }
     };
     const tecla = (d: string) => { if (valor.length < 8) { valor += d; pintar(); } };
     const borrar = () => { valor = valor.slice(0, -1); pintar(); };
     const teclado = (e: KeyboardEvent) => {
+      if (e.key === "Enter" || e.key === " ") e.preventDefault(); // que no repita el último número tocado
       if (/^\d$/.test(e.key)) tecla(e.key);
       else if (e.key === "Backspace") borrar();
       else if (e.key === "Enter") enviar();
@@ -106,8 +109,9 @@ async function login() {
     card.replaceChildren(
       h("span", { class: `avatar ${colores[personas.indexOf(p) % colores.length]}`, style: "margin:0 auto 12px;width:64px;height:64px;font-size:26px" }, p.nombre[0]),
       h("h1", {}, p.nombre),
-      h("p", { style: "margin-bottom:0" }, "Escribe tu PIN"),
+      h("p", { style: "margin-bottom:0" }, "Escribe tu PIN, de 6 a 8 números"),
       dots,
+      ver,
       ok,
       h("div", { class: "pad" }, ["1", "2", "3", "4", "5", "6", "7", "8", "9"].map(b),
         h("button", { type: "button", class: "ghost", onclick: salir }, "Volver"),
@@ -117,6 +121,23 @@ async function login() {
   };
   elegir();
   root.replaceChildren(h("main", { class: "login" }, card));
+}
+
+/** Enlace de un solo uso para poner el PIN: #/nuevo-pin/<código>. */
+async function ponerPIN(codigo: string) {
+  const card = h("div", { class: "card" });
+  root.replaceChildren(h("main", { class: "login" }, card));
+  const volver = () => { history.replaceState(null, "", "/"); login(); };
+  let nombre = "";
+  try { nombre = (await api("POST", "/api/enlace-pin", { codigo })).nombre; }
+  catch (e: any) { toast(e.message, true); return volver(); }
+  const pin = pinNuevo();
+  const ok = h("button", { class: "pill primary big", type: "submit" }, "Guardar PIN");
+  card.replaceChildren(h("h1", {}, `Nuevo PIN de ${nombre}`), h("form", { class: "stack-gap", onsubmit: async (e: Event) => {
+    e.preventDefault();
+    try { const p = pin.leer(); ok.disabled = true; await api("POST", "/api/enlace-pin", { codigo, pin: p }); toast("PIN guardado. Entra con él."); volver(); }
+    catch (err: any) { ok.disabled = false; toast(err.message, true); }
+  } }, h("div", { class: "group" }, pin.campos), ok));
 }
 
 // ---------- estructura ----------
@@ -187,6 +208,8 @@ window.addEventListener("anaia:refresh", () => state.user && pintarVista());
 window.addEventListener("anaia:logout", () => { if (state.user) { state.user = null; toast("Tu sesión terminó. Vuelve a entrar.", true); login(); } });
 
 (async () => {
+  const enlace = location.hash.match(/^#\/nuevo-pin\/([0-9a-f]+)$/);
+  if (enlace) return ponerPIN(enlace[1]);
   try {
     state.user = await api<Usuario>("GET", "/api/me");
     arrancar();

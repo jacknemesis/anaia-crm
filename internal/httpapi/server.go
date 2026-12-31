@@ -69,6 +69,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/usuarios/login", s.usuariosLogin)
 	mux.HandleFunc("POST /api/login", s.login)
 	mux.HandleFunc("POST /api/logout", s.logout)
+	mux.HandleFunc("POST /api/enlace-pin", s.enlacePIN)
 
 	todos := []string{"socia", "staff", "turno"}
 	socias := []string{"socia"}
@@ -141,7 +142,7 @@ func failErr(w http.ResponseWriter, err error) {
 	case errors.As(err, &bloqueado):
 		w.Header().Set("Retry-After", strconv.Itoa(int(bloqueado.Falta.Seconds())+1))
 		fail(w, http.StatusTooManyRequests, err.Error())
-	case errors.Is(err, store.ErrPINIncorrecto), errors.Is(err, store.ErrPINViejo):
+	case errors.Is(err, store.ErrPINIncorrecto), errors.Is(err, store.ErrPINViejo), errors.Is(err, store.ErrEnlace):
 		fail(w, http.StatusForbidden, err.Error())
 	case errors.Is(err, store.ErrNoAutorizado):
 		fail(w, http.StatusUnauthorized, err.Error())
@@ -301,6 +302,30 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 	http.SetCookie(w, &http.Cookie{Name: cookie, Value: tok, Path: "/", HttpOnly: true, Secure: s.cookieSecure,
 		SameSite: http.SameSiteLaxMode, MaxAge: 30 * 24 * 3600})
 	writeJSON(w, 200, u)
+}
+
+// enlacePIN: sin pin dice de quién es el enlace; con pin lo cambia y lo gasta.
+func (s *Server) enlacePIN(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Codigo string `json:"codigo"`
+		PIN    string `json:"pin"`
+	}
+	if err := decode(r, &in); err != nil {
+		failErr(w, err)
+		return
+	}
+	id, nombre, err := s.st.EnlacePIN(r.Context(), in.Codigo)
+	if err == nil && in.PIN != "" {
+		err = s.st.UsarEnlacePIN(r.Context(), in.Codigo, in.PIN)
+		if err == nil {
+			slog.Info("PIN puesto con enlace", "usuario", id)
+		}
+	}
+	if err != nil {
+		failErr(w, err)
+		return
+	}
+	writeJSON(w, 200, map[string]string{"nombre": nombre})
 }
 
 func (s *Server) logout(w http.ResponseWriter, r *http.Request) {

@@ -1,6 +1,6 @@
 // Bolsillos (utilidades por socia) y Ajustes (porcentajes, saldos de arranque,
 // categorías, usuarios). Solo socias.
-import { h, api, pesos, tile, toast, inputPesos, leerPesos, sheet } from "./lib";
+import { h, api, pesos, tile, toast, inputPesos, leerPesos, sheet, inputPIN, pinNuevo } from "./lib";
 import { icon, estiloBolsillo, estiloCuenta } from "./icons";
 import { state, refrescar, cargarCatalogo, Categoria } from "./state";
 import { seccionWhatsApp, seccionCorreo } from "./whatsapp";
@@ -150,21 +150,21 @@ function editarCategoria(c?: Categoria) {
 function editarUsuario(u?: any) {
   const nombre = h("input", { id: "u-n", placeholder: "Nombre", value: u?.nombre ?? "", disabled: !!u });
   const rol = h("select", { id: "u-r", disabled: !!u }, [["turno", "Turno"], ["staff", "Planta"], ["socia", "Socia"]].map(([v, t]) => h("option", { value: v, selected: u?.rol === v }, t)));
-  const pin = h("input", { id: "u-p", inputmode: "numeric", type: "password", autocomplete: "new-password", maxlength: 8, placeholder: u ? "Sin cambio" : "6 a 8 números" });
+  const pin = pinNuevo(!!u);
   const activo = h("input", { type: "checkbox", class: "toggle", id: "u-a", role: "switch", checked: u ? u.activo : true });
   let close = () => {};
   const form = h("form", { class: "stack-gap", onsubmit: async (e: Event) => {
     e.preventDefault();
     try {
-      if (u) await api("PUT", `/api/ajustes/usuarios/${u.id}`, { pin: pin.value, activo: activo.checked });
-      else await api("POST", "/api/ajustes/usuarios", { nombre: nombre.value.trim(), rol: rol.value, pin: pin.value });
+      if (u) await api("PUT", `/api/ajustes/usuarios/${u.id}`, { pin: pin.leer(), activo: activo.checked });
+      else await api("POST", "/api/ajustes/usuarios", { nombre: nombre.value.trim(), rol: rol.value, pin: pin.leer() });
       toast(u ? "Cambios guardados" : "Persona agregada"); close(); refrescar();
     } catch (err: any) { toast(err.message, true); }
   } },
     h("div", { class: "group" },
       h("div", { class: "field" }, h("label", { for: "u-n" }, "Nombre"), nombre),
       h("div", { class: "field" }, h("label", { for: "u-r" }, "Rol"), rol),
-      h("div", { class: "field" }, h("label", { for: "u-p" }, u ? "Nuevo PIN" : "PIN"), pin),
+      pin.campos,
       u ? h("div", { class: "field" }, h("label", { for: "u-a" }, "Puede entrar"), activo) : ""),
     h("p", { class: "foot" }, "Turno: gastos de caja y arqueo. Planta: además ventas y traslados. Socia: todo, incluidas utilidades y cierre."),
     h("button", { class: "pill primary big", type: "submit" }, u ? "Guardar cambios" : "Agregar persona"));
@@ -192,19 +192,19 @@ function seccionPIN(a: any) {
 
 // Encender o apagar el PIN se confirma con el PIN propio.
 function confirmarPIN(encender: boolean) {
-  const pin = h("input", { id: "pin-c", inputmode: "numeric", type: "password", autocomplete: "off", maxlength: 8, placeholder: "6 a 8 números" });
+  const { el: pin, ver } = inputPIN("pin-c", "6 a 8 números");
   let close = () => {};
   const form = h("form", { class: "stack-gap", onsubmit: async (e: Event) => {
     e.preventDefault();
     try {
-      await api("PUT", "/api/ajustes/pin", { activo: encender, pin: pin.value });
+      await api("PUT", "/api/ajustes/pin", { activo: encender, pin: pin.value.trim() });
       close();
       if (encender) return location.reload(); // todas las sesiones quedaron cerradas
       toast("PIN apagado: se entra tocando el nombre");
       refrescar();
     } catch (err: any) { pin.value = ""; toast(err.message, true); }
   } },
-    h("div", { class: "group" }, h("div", { class: "field" }, h("label", { for: "pin-c" }, "Tu PIN"), pin)),
+    h("div", { class: "group" }, h("div", { class: "field" }, h("label", { for: "pin-c" }, "Tu PIN"), pin, ver)),
     h("p", { class: "foot" }, encender
       ? "Se cerrarán todas las sesiones abiertas, también la tuya. Cada persona vuelve a entrar con su PIN."
       : "Sin PIN, cualquiera con el enlace entra como socia y ve toda la contabilidad."),

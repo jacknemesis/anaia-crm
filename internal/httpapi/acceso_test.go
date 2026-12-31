@@ -122,6 +122,45 @@ func TestAcceso(t *testing.T) {
 	c, b, _ = entrar(2, pins[2])
 	espera("pasado el bloqueo entra", 200, c, b)
 
+	// Avisa cuántos intentos quedan y los fallos viejos no se suman.
+	for i := 4; i > 0; i-- {
+		c, b, _ = entrar(3, "000001")
+		espera("fallo", 401, c, b)
+		if !strings.Contains(b, fmt.Sprint(i)) {
+			t.Fatalf("debía decir que quedan %d: %s", i, b)
+		}
+	}
+	if _, err := st.DB.Exec(`UPDATE acceso_usuario SET ultimo_fallo=ultimo_fallo - INTERVAL 16 MINUTE WHERE usuario_id=3`); err != nil {
+		t.Fatal(err)
+	}
+	c, b, _ = entrar(3, "000001")
+	espera("los fallos viejos caducan", 401, c, b)
+
+	// Enlace de un solo uso: quita el bloqueo, cambia el PIN y no sirve dos veces.
+	for i := 0; i < 5; i++ {
+		entrar(3, "000001")
+	}
+	c, b, _ = entrar(3, pins[3])
+	espera("bloqueada", 429, c, b)
+	cod, err := st.CrearEnlacePIN(ctx, "Valentina")
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, b, _ = pedir("POST", "/api/enlace-pin", "", m{"codigo": "abc", "pin": "840261"})
+	espera("código inventado", 403, c, b)
+	c, b, _ = pedir("POST", "/api/enlace-pin", "", m{"codigo": cod, "pin": "123456"})
+	espera("PIN fácil no gasta el enlace", 400, c, b)
+	c, b, _ = pedir("POST", "/api/enlace-pin", "", m{"codigo": cod, "pin": "840261"})
+	espera("poner PIN con enlace", 200, c, b)
+	c, b, _ = entrar(3, "840261")
+	espera("entra con el nuevo", 200, c, b)
+	c, b, _ = pedir("POST", "/api/enlace-pin", "", m{"codigo": cod, "pin": "951372"})
+	espera("el enlace no sirve dos veces", 403, c, b)
+	cod, _ = st.CrearEnlacePIN(ctx, "Valentina")
+	st.DB.Exec(`UPDATE acceso_enlace SET expira_en=expira_en - INTERVAL 31 MINUTE`)
+	c, b, _ = pedir("POST", "/api/enlace-pin", "", m{"codigo": cod, "pin": "951372"})
+	espera("enlace vencido", 403, c, b)
+
 	c, b, _ = entrar(99, "123")
 	espera("usuario inexistente", 401, c, b)
 	c, b, _ = pedir("PUT", "/api/ajustes/config", jes, m{"requiere_pin": "false"})

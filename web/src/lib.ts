@@ -76,6 +76,34 @@ export function inputPesos(attrs: Attrs = {}, valor?: number): HTMLInputElement 
   return el;
 }
 
+/** Campo de PIN que no es "contraseña" para el navegador: así no lo rellena solo.
+ * Avisa si se escribe algo que no es número en vez de recortarlo en silencio. */
+export function inputPIN(id: string, placeholder: string, visible = false) {
+  const el = h("input", { id, inputmode: "numeric", type: "text", autocomplete: "off", autocapitalize: "none", spellcheck: "false", "data-1p-ignore": true, "data-lpignore": "true", placeholder, class: visible ? "" : "oculto" });
+  const ver = h("button", { type: "button", class: "pill sm", onclick: () => { ver.textContent = el.classList.toggle("oculto") ? "Ver" : "Ocultar"; el.focus(); } }, visible ? "Ocultar" : "Ver");
+  return { el, ver };
+}
+
+/** Los dos campos para poner un PIN nuevo: visible y repetido. */
+export function pinNuevo(sinCambio = false) {
+  const a = inputPIN("u-p", sinCambio ? "Sin cambio" : "6 a 8 números", true);
+  const b = inputPIN("u-p2", "Escríbelo otra vez", true);
+  return {
+    campos: [
+      h("div", { class: "field" }, h("label", { for: "u-p" }, sinCambio ? "Nuevo PIN" : "PIN"), a.el, a.ver),
+      h("div", { class: "field" }, h("label", { for: "u-p2" }, "Repite el PIN"), b.el, b.ver),
+    ],
+    /** Devuelve el PIN o lanza el motivo por el que no sirve. */
+    leer(): string {
+      const p = a.el.value.trim(), q = b.el.value.trim();
+      if (!p && !q && sinCambio) return "";
+      if (!/^\d{6,8}$/.test(p)) throw new Error(`El PIN va de 6 a 8 números. Escribiste ${p.length}${/^\d*$/.test(p) ? "" : " caracteres y no todos son números"}.`);
+      if (p !== q) throw new Error("Los dos PIN no son iguales. Revísalos.");
+      return p;
+    },
+  };
+}
+
 // ---------- API ----------
 
 export class ApiError extends Error {

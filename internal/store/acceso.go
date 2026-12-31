@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
 	"errors"
@@ -18,12 +19,28 @@ const (
 	maxFallos      = 5
 	tiempoBloqueo  = 15 * time.Minute
 	duracionSesion = 30 * 24 * time.Hour
+	duracionEnlace = 30 * time.Minute
 )
 
 var (
 	ErrPINIncorrecto = errors.New("ese no es tu PIN")
 	ErrPINViejo      = errors.New("tu PIN es de los anteriores: pídele a una socia que te ponga uno nuevo en Ajustes")
 )
+
+// ErrEnlace: el enlace para poner PIN no existe, ya se usó o venció.
+var ErrEnlace = errors.New("este enlace ya se usó o venció: pide uno nuevo")
+
+// ErrFallo: PIN equivocado, con los intentos que quedan antes del bloqueo.
+type ErrFallo struct{ Quedan int }
+
+func (e ErrFallo) Error() string {
+	if e.Quedan == 1 {
+		return "PIN incorrecto. Te queda 1 intento"
+	}
+	return fmt.Sprintf("PIN incorrecto. Te quedan %d intentos", e.Quedan)
+}
+
+func (e ErrFallo) Unwrap() error { return ErrNoAutorizado }
 
 // ErrBloqueado: demasiados PIN equivocados seguidos.
 type ErrBloqueado struct{ Falta time.Duration }
@@ -70,9 +87,9 @@ func (s *Store) verificarPIN(ctx context.Context, usuarioID int64, pin string) (
 	}
 	defer tx.Rollback()
 	var fallos int
-	var hasta sql.NullTime
-	err = tx.QueryRowContext(ctx, `SELECT fallos,bloqueado_hasta,pin_seguro FROM acceso_usuario WHERE usuario_id=? FOR UPDATE`, usuarioID).
-		Scan(&fallos, &hasta, &seguro)
+	var hasta, ultimo sql.NullTime
+	err = tx.QueryRowContext(ctx, `SELECT fallos,bloqueado_hasta,ultimo_fallo,pin_seguro FROM acceso_usuario WHERE usuario_id=? FOR UPDATE`, usuarioID).
+		Scan(&fallos, &hasta, &ultimo, &seguro)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, ErrNoAutorizado
 	}
@@ -86,6 +103,10 @@ func (s *Store) verificarPIN(ctx context.Context, usuarioID int64, pin string) (
 		}
 		fallos = 0
 	}
+	// Un fallo de hace rato no se suma a los de ahora.
+	if !ultimo.Valid || ahora.Sub(ultimo.Time) > tiempoBloqueo {
+		fallos = 0
+	}
 	var hash string
 	if err := tx.QueryRowContext(ctx, `SELECT pin_hash FROM usuario WHERE id=? AND activo`, usuarioID).Scan(&hash); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
@@ -94,17 +115,18 @@ func (s *Store) verificarPIN(ctx context.Context, usuarioID int64, pin string) (
 		return false, err
 	}
 	var res error
-	var nuevo any
+	var nuevo, fallo any
 	if bcrypt.CompareHashAndPassword([]byte(hash), []byte(pin)) == nil {
 		fallos = 0
 	} else {
 		fallos++
-		res = ErrNoAutorizado
+		fallo = ahora
+		res = ErrFallo{maxFallos - fallos}
 		if fallos >= maxFallos {
 			nuevo, res = ahora.Add(tiempoBloqueo), ErrBloqueado{tiempoBloqueo}
 		}
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE acceso_usuario SET fallos=?, bloqueado_hasta=? WHERE usuario_id=?`, fallos, nuevo, usuarioID); err != nil {
+	if _, err := tx.ExecContext(ctx, `UPDATE acceso_usuario SET fallos=?, bloqueado_hasta=?, ultimo_fallo=? WHERE usuario_id=?`, fallos, nuevo, fallo, usuarioID); err != nil {
 		return false, err
 	}
 	if err := tx.Commit(); err != nil {
@@ -263,4 +285,58 @@ func (s *Store) ActivarPIN(ctx context.Context, activo bool, usuarioID int64, pi
 		}
 	}
 	return tx.Commit()
+}
+
+func huellaEnlace(codigo string) string {
+	h := sha256.Sum256([]byte(codigo))
+	return hex.EncodeToString(h[:])
+}
+
+// CrearEnlacePIN da un código de un solo uso para que la persona ponga su PIN.
+// Solo se llama desde el servidor (anaia enlace-pin), nunca desde la web.
+func (s *Store) CrearEnlacePIN(ctx context.Context, nombre string) (string, error) {
+	var id int64
+	if err := s.DB.QueryRowContext(ctx, `SELECT id FROM usuario WHERE nombre=? AND activo`, nombre).Scan(&id); err != nil {
+		return "", fmt.Errorf("no hay una persona activa llamada %q", nombre)
+	}
+	b := make([]byte, 24)
+	if _, err := rand.Read(b); err != nil {
+		return "", err
+	}
+	codigo := hex.EncodeToString(b)
+	if _, err := s.DB.ExecContext(ctx, `DELETE FROM acceso_enlace WHERE usuario_id=? OR expira_en<?`, id, time.Now()); err != nil {
+		return "", err
+	}
+	_, err := s.DB.ExecContext(ctx, `INSERT INTO acceso_enlace(huella,usuario_id,expira_en) VALUES (?,?,?)`, huellaEnlace(codigo), id, time.Now().Add(duracionEnlace))
+	return codigo, err
+}
+
+// EnlacePIN dice de quién es un enlace vigente.
+func (s *Store) EnlacePIN(ctx context.Context, codigo string) (id int64, nombre string, err error) {
+	err = s.DB.QueryRowContext(ctx, `SELECT u.id,u.nombre FROM acceso_enlace e JOIN usuario u ON u.id=e.usuario_id
+		WHERE e.huella=? AND e.expira_en>? AND u.activo`, huellaEnlace(codigo), time.Now()).Scan(&id, &nombre)
+	if errors.Is(err, sql.ErrNoRows) {
+		err = ErrEnlace
+	}
+	return id, nombre, err
+}
+
+// UsarEnlacePIN gasta el enlace y pone el PIN. Quita el bloqueo y cierra las
+// sesiones que esa persona tuviera abiertas.
+func (s *Store) UsarEnlacePIN(ctx context.Context, codigo, pin string) error {
+	if err := ValidarPIN(pin); err != nil {
+		return err
+	}
+	id, _, err := s.EnlacePIN(ctx, codigo)
+	if err != nil {
+		return err
+	}
+	r, err := s.DB.ExecContext(ctx, `DELETE FROM acceso_enlace WHERE huella=?`, huellaEnlace(codigo))
+	if err != nil {
+		return err
+	}
+	if n, _ := r.RowsAffected(); n != 1 {
+		return ErrEnlace
+	}
+	return s.ActualizarUsuario(ctx, id, pin, nil, "")
 }
