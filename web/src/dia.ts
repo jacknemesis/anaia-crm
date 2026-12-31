@@ -110,7 +110,7 @@ export async function vistaDia(root: HTMLElement) {
 
     h("h2", { class: "sec" }, "Caja", h("span", { class: "acciones" },
       esSocia() ? h("button", { type: "button", class: "pill sm", onclick: () => abrirRecojo(d.saldo_inicial + leerPesos(ef.value) + d.entradas - d.total_salidas) }, "Recojo") : "",
-      h("button", { type: "button", class: "pill sm", onclick: () => abrirRegistro("gasto") }, "+ Gasto de caja"))),
+      h("button", { type: "button", class: "pill sm", onclick: () => abrirRegistro() }, "+ Gasto de caja"))),
     h("div", { class: "group" },
       h("div", { class: "row plain" }, h("div", { class: "txt t" }, "Había al abrir"), h("div", { class: "v" }, pesos(d.saldo_inicial))),
       h("div", { class: "row plain" }, h("div", { class: "txt t" }, "Ventas en efectivo de hoy"), h("div", { class: "v pos" }, ventasEf)),

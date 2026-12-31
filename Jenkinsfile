@@ -17,11 +17,12 @@ pipeline {
     stage('Pruebas') {
       steps {
         sh 'docker build --target test -f deploy/Dockerfile -t anaia-crm:test .'
+        sh 'docker build --target test -t anaia-whatsapp:test whatsapp'
       }
     }
     stage('Imagen') {
       steps {
-        sh '$COMPOSE build app'
+        sh '$COMPOSE build app whatsapp'
       }
     }
     stage('Desplegar') {

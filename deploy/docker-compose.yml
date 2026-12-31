@@ -20,8 +20,8 @@ services:
   # (uid 65532): sin esto no puede guardar ninguna foto ("permission denied").
   permisos:
     image: busybox:1.36
-    command: ["chown", "-R", "65532:65532", "/data/comprobantes"]
-    volumes: [comprobantes:/data/comprobantes]
+    command: ["chown", "-R", "65532:65532", "/data/comprobantes", "/data/claves"]
+    volumes: [comprobantes:/data/comprobantes, claves:/data/claves]
     restart: "no"
   app:
     build: { context: .., dockerfile: deploy/Dockerfile }
@@ -38,8 +38,20 @@ services:
       ANAIA_SOLO_DOMINIO: ${ANAIA_SOLO_DOMINIO:-false}
       # Lectura de comprobantes con IA (opcional): la clave va en /opt/anaia/.env.
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
-    volumes: [comprobantes:/data/comprobantes]
+      ANAIA_WHATSAPP_URL: http://whatsapp:8790
+      # Cifra la contraseña de no-reply; se crea sola la primera vez.
+      ANAIA_LLAVE: /data/claves/correo.llave
+    volumes: [comprobantes:/data/comprobantes, claves:/data/claves]
     ports: ["${ANAIA_PORT:-8080}:8080"]
+  # Lee el grupo de contabilidad como dispositivo vinculado. Sin puerto público:
+  # solo lo alcanza la app. No envía mensajes. La sesión vive en su volumen.
+  whatsapp:
+    build: { context: ../whatsapp }
+    image: anaia-whatsapp:latest
+    restart: unless-stopped
+    mem_limit: 512m
+    environment: { TZ: America/Bogota }
+    volumes: [whatsapp:/datos]
   # Certificado del dominio propio: LookerHost pasa el 443 sin abrirlo, así que
   # lo emite y renueva este Caddy. Va sin archivo de configuración porque Jenkins
   # corre en un contenedor y sus rutas no existen en el host de Docker.
@@ -56,4 +68,6 @@ services:
 volumes:
   db:
   comprobantes:
+  claves:
+  whatsapp:
   caddy:

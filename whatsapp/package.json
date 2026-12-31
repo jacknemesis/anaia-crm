@@ -1,0 +1,10 @@
+{
+  "name": "anaia-whatsapp",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Lee los grupos de contabilidad de WhatsApp para el CRM de Anaia. Solo lectura.",
+  "engines": { "node": ">=22.13" },
+  "scripts": { "start": "node src/servicio.js", "test": "node --test pruebas/*.test.js" },
+  "dependencies": { "baileys": "7.3.1", "pino": "10.4.0", "qrcode": "1.5.4" }
+}

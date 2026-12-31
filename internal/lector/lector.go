@@ -71,31 +71,53 @@ func (l *Lector) Leer(ctx context.Context, data []byte, mediaType string, hoy ti
 	if !l.Activo() {
 		return Lectura{}, ErrSinClave
 	}
+	bloque, err := adjunto(data, mediaType)
+	if err != nil {
+		return Lectura{}, err
+	}
+	var out Lectura
+	err = l.pedir(ctx, instrucciones, esquema, &out, bloque,
+		anthropic.NewTextBlock("Hoy es "+hoy.Format("2006-01-02")+". Lee este comprobante."))
+	out.limpiar()
+	return out, err
+}
+
+func (l *Lectura) limpiar() {
+	if l.Monto < 0 {
+		l.Monto = 0
+	}
+	if _, err := time.Parse("2006-01-02", l.Fecha); err != nil {
+		l.Fecha = ""
+	}
+}
+
+func adjunto(data []byte, mediaType string) (anthropic.ContentBlockParamUnion, error) {
 	b64 := base64.StdEncoding.EncodeToString(data)
-	var bloque anthropic.ContentBlockParamUnion
 	switch mediaType {
 	case "image/jpeg", "image/png", "image/webp", "image/gif":
-		bloque = anthropic.NewImageBlockBase64(mediaType, b64)
+		return anthropic.NewImageBlockBase64(mediaType, b64), nil
 	case "application/pdf":
-		bloque = anthropic.NewDocumentBlock(anthropic.Base64PDFSourceParam{Data: b64})
-	default:
-		return Lectura{}, fmt.Errorf("no puedo leer archivos %s: usa una foto JPG o PNG, o un PDF", mediaType)
+		return anthropic.NewDocumentBlock(anthropic.Base64PDFSourceParam{Data: b64}), nil
 	}
+	return anthropic.ContentBlockParamUnion{}, fmt.Errorf("no puedo leer archivos %s: usa una foto JPG o PNG, o un PDF", mediaType)
+}
+
+// pedir hace la consulta con respuesta en JSON y la deja en out.
+func (l *Lector) pedir(ctx context.Context, sistema string, forma map[string]any, out any, bloques ...anthropic.ContentBlockParamUnion) error {
 	ctx, cancel := context.WithTimeout(ctx, 60*time.Second)
 	defer cancel()
 	res, err := l.cli.Messages.New(ctx, anthropic.MessageNewParams{
-		Model:     anthropic.ModelClaudeOpus5_5,
-		MaxTokens: 1024,
-		System:    []anthropic.TextBlockParam{{Text: instrucciones}},
-		Messages: []anthropic.MessageParam{anthropic.NewUserMessage(bloque,
-			anthropic.NewTextBlock("Hoy es "+hoy.Format("2006-01-02")+". Lee este comprobante."))},
-		OutputConfig: anthropic.OutputConfigParam{Format: anthropic.JSONOutputFormatParam{Schema: esquema}},
+		Model:        anthropic.ModelClaudeOpus5_5,
+		MaxTokens:    1024,
+		System:       []anthropic.TextBlockParam{{Text: sistema}},
+		Messages:     []anthropic.MessageParam{anthropic.NewUserMessage(bloques...)},
+		OutputConfig: anthropic.OutputConfigParam{Format: anthropic.JSONOutputFormatParam{Schema: forma}},
 	})
 	if err != nil {
-		return Lectura{}, fmt.Errorf("no se pudo leer el comprobante: %w", err)
+		return fmt.Errorf("no se pudo leer el comprobante: %w", err)
 	}
 	if res.StopReason == anthropic.StopReasonRefusal || res.StopReason == anthropic.StopReasonMaxTokens {
-		return Lectura{}, errors.New("no se pudo leer el comprobante: escríbelo a mano")
+		return errors.New("no se pudo leer el comprobante: escríbelo a mano")
 	}
 	var txt strings.Builder
 	for _, c := range res.Content {
@@ -103,15 +125,8 @@ func (l *Lector) Leer(ctx context.Context, data []byte, mediaType string, hoy ti
 			txt.WriteString(c.Text)
 		}
 	}
-	var out Lectura
-	if err := json.Unmarshal([]byte(txt.String()), &out); err != nil {
-		return Lectura{}, errors.New("no se pudo leer el comprobante: escríbelo a mano")
+	if err := json.Unmarshal([]byte(txt.String()), out); err != nil {
+		return errors.New("no se pudo leer el comprobante: escríbelo a mano")
 	}
-	if out.Monto < 0 {
-		out.Monto = 0
-	}
-	if _, err := time.Parse("2006-01-02", out.Fecha); err != nil {
-		out.Fecha = ""
-	}
-	return out, nil
+	return nil
 }

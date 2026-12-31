@@ -11,6 +11,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/jacknemesis/anaia-crm/internal/correo"
 	"github.com/jacknemesis/anaia-crm/internal/httpapi"
 	"github.com/jacknemesis/anaia-crm/internal/lector"
 	"github.com/jacknemesis/anaia-crm/internal/store"
@@ -56,6 +57,16 @@ func main() {
 	// Lectura de comprobantes con IA: solo si el servidor tiene la clave.
 	api.SetLector(lector.New(os.Getenv("ANTHROPIC_API_KEY")))
 	api.SetDominio(os.Getenv("ANAIA_DOMINIO"), env("ANAIA_SOLO_DOMINIO", "false") == "true")
+	// La llave que cifra la contraseña del correo vive fuera de la base.
+	caja, err := correo.AbrirCaja(env("ANAIA_LLAVE", "./data/claves/correo.llave"))
+	if err != nil {
+		slog.Error("llave del correo", "err", err)
+		os.Exit(1)
+	}
+	api.SetCorreo(correo.Buzon{Servidor: env("ANAIA_SMTP", "smtp.hostinger.com:465"), Usuario: env("ANAIA_CORREO", "no-reply@anaiaspa.com")}, caja)
+	api.SetWhatsApp(os.Getenv("ANAIA_WHATSAPP_URL"))
+	go api.SeguirWhatsApp(ctx)
+	go api.SeguirAvisos(ctx)
 	srv := &http.Server{Addr: env("ANAIA_ADDR", ":8080"), Handler: api.Handler(), ReadHeaderTimeout: 10 * time.Second}
 	go func() {
 		<-ctx.Done()

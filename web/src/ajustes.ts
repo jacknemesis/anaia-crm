@@ -3,6 +3,7 @@
 import { h, api, pesos, tile, toast, inputPesos, leerPesos, sheet } from "./lib";
 import { icon, estiloBolsillo, estiloCuenta } from "./icons";
 import { state, refrescar, cargarCatalogo, Categoria } from "./state";
+import { seccionWhatsApp, seccionCorreo } from "./whatsapp";
 
 export async function vistaBolsillos(root: HTMLElement) {
   const r = await api("GET", `/api/resumen?mes=${state.cat!.hoy.slice(0, 7)}`);
@@ -97,6 +98,10 @@ export async function vistaAjustes(root: HTMLElement) {
           h("div", { class: "txt" }, h("div", { class: "t" }, c.nombre),
             h("div", { class: "s" }, [c.activa ? "" : "Inactiva", c.es_fijo_mensual ? "Fijo mensual" : "", c.regla_mes === "anterior" ? "Va al mes anterior" : "", c.regla_mes === "cupo" ? "Vale de sueldo" : "", c.tope_mensual ? `Sueldo ${pesos(c.tope_mensual)}` : "", c.monto_fijo ? `Fijo ${pesos(c.monto_fijo)} al mes` : ""].filter(Boolean).join(", ") || "Variable")),
           icon("right")))),
+        h("h2", { class: "sec" }, "Grupo de WhatsApp"),
+        seccionWhatsApp(),
+        h("h2", { class: "sec" }, "Correo de avisos"),
+        seccionCorreo(),
         h("h2", { class: "sec" }, "Entrada con PIN"),
         seccionPIN(a),
         h("h2", { class: "sec" }, "Equipo", h("button", { class: "pill sm", onclick: () => editarUsuario() }, icon("plus"), "Persona")),

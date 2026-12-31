@@ -266,7 +266,10 @@ async function aJPEG(f: File): Promise<File> {
   } catch { return f; }
 }
 
-export function abrirRegistro(_inicial?: string) {
+/** Gasto que llegó por el grupo de WhatsApp: abre el registro ya lleno, sin guardar nada. */
+export interface Propuesta { whatsapp: number; monto: number; origen: string; descripcion: string; fecha: string; foto: string; imagen: boolean; deQuien: string }
+
+export function abrirRegistro(prop?: Propuesta) {
   const cat = state.cat!;
   const rol = state.user!.rol;
   const turno = rol === "turno";
@@ -307,7 +310,7 @@ export function abrirRegistro(_inicial?: string) {
 
   const desc = h("input", { id: "f-desc", maxlength: 300, autocomplete: "off", enterkeyhint: "done" });
 
-  const queBox = opciones(ques, () => que, (v) => { que = v; actualizar(); }, "Qué fue");
+  const queBox = opciones(ques, () => que, (v) => { que = v; if (prop) desc.dispatchEvent(new Event("input")); actualizar(); }, "Qué fue");
   const salidaBox = opciones(salidas, () => salida, (v) => { salida = v; actualizar(); }, "Por dónde salió");
   let sugerida = "";
   const catBox = (() => {
@@ -333,6 +336,8 @@ export function abrirRegistro(_inicial?: string) {
   const excesoT = h("div", { class: "paso-t" });
   const pasoExceso = h("div", { class: "paso aviso-exceso", hidden: true }, excesoT, excesoBox);
   const pasoDesc = h("div", { class: "paso" }, h("label", { class: "paso-t", for: "f-desc" }, "Descripción"), desc);
+  const fechaProp = h("input", { type: "date", id: "f-fecha", max: cat.hoy });
+  const pasoFecha = prop ? h("div", { class: "paso" }, h("label", { class: "paso-t", for: "f-fecha" }, "Fecha del pago"), fechaProp) : "";
 
   const cupoDe = (q: Que) => { const c = catVale(q); return c ? cat.cupos.find((x) => x.categoria_id === c.id) : undefined; };
 
@@ -437,6 +442,7 @@ export function abrirRegistro(_inicial?: string) {
   // Paso 2: revisar y guardar.
   const paso2 = h("div", { class: "registro paso2", hidden: true },
     foto,
+    prop && !prop.foto ? h("label", { class: "btn2", for: "f-gal" }, icon("gallery"), "Adjuntar captura") : "",
     valor,
     ques.length > 1 ? pasoQue : "",
     cupoTxt,
@@ -444,6 +450,7 @@ export function abrirRegistro(_inicial?: string) {
     salidas.length > 1 ? pasoSalida : "",
     pasoCat,
     pasoExceso,
+    pasoFecha,
     pasoDesc,
     guardar,
     esSocia() ? h("button", { type: "button", class: "link-sutil", onclick: () => { close(); abrirOtros(); } }, "Otros registros: devoluciones, ajustes, traslados") : "");
@@ -454,6 +461,21 @@ export function abrirRegistro(_inicial?: string) {
     puntos.children[1].classList.add("on");
     if (!leerPesos(monto.value)) setTimeout(() => monto.focus(), 60);
   };
+  if (prop) {
+    if (prop.monto) monto.value = pesos(prop.monto);
+    const clave = prop.origen === "efectivo" ? "" : prop.origen; // hay varias cajas: la elige la persona
+    if (salidas.some(([k]) => k === clave)) { salida = clave; salidaBox.pintar(); }
+    desc.value = prop.descripcion.slice(0, 300);
+    fechaProp.value = prop.fecha > cat.hoy ? cat.hoy : prop.fecha;
+    if (prop.foto) {
+      if (prop.imagen) { fotoImg.src = prop.foto; fotoImg.hidden = false; }
+      foto.hidden = false;
+      foto.classList.add("lista");
+      fotoT.textContent = "Comprobante del grupo";
+      fotoS.textContent = `Lo envió ${prop.deQuien}. Revisa los datos antes de guardar.`;
+    }
+    irPaso2();
+  }
   actualizar();
 
   form.addEventListener("submit", async (e) => {
@@ -463,9 +485,10 @@ export function abrirRegistro(_inicial?: string) {
     if (!que) return toast("Elige qué fue.", true);
     if (!salida) return toast("Elige por dónde salió.", true);
     if (que === "spa" && !categoria) return toast("Elige la categoría.", true);
+    if (prop && !fechaProp.value) return toast("Escribe la fecha del pago.", true);
     if (que === "bolsillo" && !bolsilloID) return toast("Elige de qué bolsillo sale.", true);
     if (!pasoExceso.hidden && !excesoA) return toast("Elige de dónde sale lo que pasa del sueldo.", true);
-    if ((salida === "bancolombia" || salida === "bold") && !archivo) return toast("Adjunta la captura del pago.", true);
+    if ((salida === "bancolombia" || salida === "bold") && !archivo && !prop?.foto) return toast("Adjunta la captura del pago.", true);
     const fd = new FormData();
     let nombreCat = "";
     if (que === "bolsillo") {
@@ -482,7 +505,8 @@ export function abrirRegistro(_inicial?: string) {
     }
     fd.set("monto", String(v));
     fd.set("cuenta_id", String(porClave(salida)!.id));
-    fd.set("fecha_pago", cat.hoy);
+    fd.set("fecha_pago", prop ? fechaProp.value : cat.hoy);
+    if (prop) fd.set("whatsapp_id", String(prop.whatsapp));
     fd.set("descripcion", desc.value.trim() || nombreCat);
     if (excesoA) fd.set("exceso_a", excesoA);
     if (archivo) fd.set("comprobante", archivo);

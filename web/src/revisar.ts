@@ -4,9 +4,11 @@
 import { h, api, pesos, tile, selectorMes, toast, sheet, empty, fechaLarga, seg } from "./lib";
 import { estiloCuenta } from "./icons";
 import { state, refrescar } from "./state";
+import { seccionGrupo } from "./whatsapp";
 
 export async function vistaRevisar(root: HTMLElement) {
   const r = await api("GET", `/api/conciliacion?mes=${state.mes}`);
+  const grupo = await seccionGrupo();
   const lineas: any[] = r.lineas;
   const pendientes = lineas.filter((l) => l.estado === "por_revisar");
   const emparejadas = lineas.filter((l) => l.estado === "emparejada").length;
@@ -27,12 +29,14 @@ export async function vistaRevisar(root: HTMLElement) {
     h("div", { style: "display:flex;justify-content:flex-end;margin-top:8px" }, cargar));
 
   root.replaceChildren(
-    h("header", { class: "head" }, h("div", {}, h("h1", {}, "Por revisar"), h("p", {}, "Lo que avisó el banco frente a lo registrado")),
+    h("header", { class: "head" }, h("div", {}, h("h1", {}, "Por revisar"), h("p", {}, "Lo que llegó del grupo y del banco, frente a lo registrado")),
       selectorMes(state.mes, (m) => { state.mes = m; refrescar(); }, state.cat!.hoy.slice(0, 7))),
     h("div", { class: "trio" },
       metrica("Sin pareja", String(pendientes.length), pendientes.length ? "neg" : "pos"),
       metrica("Días con diferencia", String(difDias.length), difDias.length ? "neg" : "pos"),
       metrica("Emparejadas", String(emparejadas), "")),
+
+    grupo,
 
     h("h2", { class: "sec" }, "Subir extracto", h("small", {}, "Bancolombia, Bold o datáfono")),
     subirExtracto(),

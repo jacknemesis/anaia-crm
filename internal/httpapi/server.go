@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/jacknemesis/anaia-crm/internal/contable"
+	"github.com/jacknemesis/anaia-crm/internal/correo"
 	"github.com/jacknemesis/anaia-crm/internal/lector"
 	"github.com/jacknemesis/anaia-crm/internal/store"
 )
@@ -34,6 +35,9 @@ type Server struct {
 	lector      *lector.Lector
 	dominio     string // dominio propio (crm.anaiaspa.com); vacío = sin dominio
 	soloDominio bool   // manda las demás direcciones al dominio propio
+	whatsapp    string // dirección interna del servicio de WhatsApp; vacío = sin servicio
+	buzon       correo.Buzon
+	caja        *correo.Caja
 }
 
 // SetDominio fija el dominio propio y si las demás direcciones van hacia él.
@@ -102,6 +106,20 @@ func (s *Server) Handler() http.Handler {
 	h("PUT /api/ajustes/saldos-iniciales", socias, s.saldosIniciales)
 	h("POST /api/ajustes/usuarios", socias, s.crearUsuario)
 	h("PUT /api/ajustes/usuarios/{id}", socias, s.actualizarUsuario)
+
+	// Grupo de WhatsApp (solo lectura) y correo no-reply.
+	h("GET /api/whatsapp/mensajes", socias, s.mensajesWA)
+	h("POST /api/whatsapp/mensajes/{id}", socias, s.resolverWA)
+	h("GET /api/whatsapp/estado", socias, s.puenteWA("GET", "/estado"))
+	h("POST /api/whatsapp/conectar", socias, s.puenteWA("POST", "/conectar"))
+	h("POST /api/whatsapp/desvincular", socias, s.puenteWA("POST", "/desvincular"))
+	h("POST /api/whatsapp/grupos/actualizar", socias, s.puenteWA("POST", "/grupos/actualizar"))
+	h("PUT /api/whatsapp/grupos", socias, s.puenteWA("PUT", "/grupos"))
+	h("GET /api/correo", socias, s.verCorreo)
+	h("PUT /api/correo", socias, s.conectarCorreo)
+	h("DELETE /api/correo", socias, s.desconectarCorreo)
+	h("PUT /api/correo/aviso", socias, s.guardarAviso)
+	h("POST /api/correo/prueba", socias, s.probarCorreo)
 
 	mux.Handle("/", s.static())
 	return logRequests(s.soloHTTPS(securityHeaders(mux)))
@@ -487,6 +505,38 @@ func (s *Server) crearMovimiento(w http.ResponseWriter, r *http.Request) {
 		dst.Close()
 		m.Comprobante = nombre
 	}
+	// Un gasto que viene del grupo usa la foto del mensaje como comprobante.
+	waID, registrado := num("whatsapp_id"), false
+	if waID != 0 {
+		if !u.EsSocia() {
+			fail(w, 403, "solo las socias registran lo que llega del grupo")
+			return
+		}
+		msg, err := s.st.WATomar(r.Context(), waID, u.ID)
+		if err != nil {
+			failErr(w, err)
+			return
+		}
+		if m.Comprobante == "" {
+			m.Comprobante = msg.Archivo
+		}
+		defer func() {
+			// Aunque la persona cierre la página, el mensaje no queda a medias.
+			ctx := context.WithoutCancel(r.Context())
+			cerrar := s.st.WASoltar
+			if registrado {
+				cerrar = s.st.WARegistrado
+			}
+			if err := cerrar(ctx, waID, u.ID); err != nil {
+				slog.Error("whatsapp: cerrar mensaje", "id", waID, "err", err)
+			}
+			if registrado {
+				if err := s.st.Conciliar(ctx); err != nil {
+					slog.Warn("conciliar", "err", err)
+				}
+			}
+		}()
+	}
 	// Todo pago por banco lleva la captura del comprobante.
 	if m.Comprobante == "" && (m.Tipo == contable.Gasto || m.Tipo == contable.ComisionBold || m.Tipo == contable.CargoBancario) && m.CuentaID != 0 {
 		if cs, err := s.st.Cuentas(r.Context()); err == nil {
@@ -503,6 +553,7 @@ func (s *Server) crearMovimiento(w http.ResponseWriter, r *http.Request) {
 		failErr(w, err)
 		return
 	}
+	registrado = true
 	writeJSON(w, 201, map[string]any{"partes": partes})
 }
 
