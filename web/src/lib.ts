@@ -275,3 +275,6 @@ export const diaCorto = (f: string) => new Date(f + "T12:00:00").toLocaleDateStr
 export function empty(ico: string, color: string, titulo: string, texto: string) {
   return h("div", { class: "empty" }, tile(ico, color, true), h("b", {}, titulo), texto);
 }
+
+/** Abre una página de Google preguntando antes con qué cuenta: si no, entra a la primera del navegador. */
+export const conCuentaGoogle = (url: string) => "https://accounts.google.com/AccountChooser?continue=" + encodeURIComponent(url);

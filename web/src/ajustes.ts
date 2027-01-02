@@ -1,6 +1,6 @@
 // Bolsillos (utilidades por socia) y Ajustes (porcentajes, saldos de arranque,
 // categorías, usuarios). Solo socias.
-import { h, api, pesos, cifra, tile, toast, inputPesos, leerPesos, sheet, inputPIN, pinNuevo, plural, diaCorto, fechaLarga, moverMes } from "./lib";
+import { h, api, pesos, cifra, tile, toast, inputPesos, leerPesos, sheet, inputPIN, pinNuevo, plural, diaCorto, fechaLarga, moverMes, conCuentaGoogle } from "./lib";
 import { icon, estiloBolsillo, estiloCuenta } from "./icons";
 import { state, refrescar, cargarCatalogo, Categoria } from "./state";
 import { seccionWhatsApp, seccionCorreo } from "./whatsapp";
@@ -222,10 +222,13 @@ function seccionBuzon(inicial: any) {
       } finally { ok.textContent = "Conectar Gmail"; }
     }) }, "Conectar Gmail");
     caja.replaceChildren(
-      h("h2", { class: "sec" }, "1. Pídele una contraseña a Google"),
-      h("p", { class: "foot" }, "Gmail no deja usar la contraseña normal. Entra a la cuenta del spa, activa la verificación en dos pasos y crea una contraseña de aplicación con el nombre Anaia."),
-      h("div", { class: "botonera" }, h("a", { class: "pill sm", href: "https://myaccount.google.com/apppasswords", target: "_blank", rel: "noopener" }, "Abrir Google")),
-      h("h2", { class: "sec" }, "2. Conéctala aquí"),
+      h("h2", { class: "sec" }, "1. Activa la verificación en dos pasos"),
+      h("p", { class: "foot" }, "Elige la cuenta del spa. Si ya está activa, sigue con el paso 2."),
+      h("div", { class: "botonera" }, h("a", { class: "pill sm", href: conCuentaGoogle("https://myaccount.google.com/signinoptions/twosv"), target: "_blank", rel: "noopener" }, "Abrir verificación")),
+      h("h2", { class: "sec" }, "2. Crea una contraseña de aplicación"),
+      h("p", { class: "foot" }, "Gmail no deja usar la contraseña normal. Elige otra vez la cuenta del spa, ponle el nombre Anaia y copia las 16 letras. Si Google dice que la opción no está disponible, falta el paso 1 o abriste otra cuenta."),
+      h("div", { class: "botonera" }, h("a", { class: "pill sm", href: conCuentaGoogle("https://myaccount.google.com/apppasswords"), target: "_blank", rel: "noopener" }, "Crear contraseña")),
+      h("h2", { class: "sec" }, "3. Conéctala aquí"),
       h("div", { class: "group" },
         h("div", { class: "field" }, h("label", { for: "bz-c" }, "Gmail"), correo),
         h("div", { class: "field" }, h("label", { for: "bz-k" }, "Contraseña de aplicación"), clave),

@@ -31,6 +31,12 @@ var enlaceGoogle = regexp.MustCompile(`^https://calendar\.google\.com/calendar/i
 func Enlace(s string) (string, error) {
 	s = strings.TrimSpace(s)
 	if len(s) > 800 || strings.Contains(s, "..") || !enlaceGoogle.MatchString(s) {
+		if s == "" {
+			return "", errors.New("pega primero el enlace del calendario")
+		}
+		if strings.HasPrefix(s, "https://calendar.google.com/") || strings.HasPrefix(s, "https://calendar.app.google/") {
+			return "", errors.New("ese es otro enlace de Google Calendar. El que sirve se llama «Dirección secreta en formato iCal» y termina en basic.ics")
+		}
 		return "", errors.New("pega la «dirección secreta en formato iCal»: empieza por https://calendar.google.com/calendar/ical/ y termina en basic.ics")
 	}
 	return s, nil

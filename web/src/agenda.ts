@@ -1,6 +1,6 @@
 // Agenda: el mes a la vista y, debajo, el día elegido. Junta las citas que se
 // escriben aquí con las del calendario de Google, que solo se lee.
-import { h, api, tile, toast, sheet, seg, selectorMes, moverMes, fechaLarga, plural } from "./lib";
+import { h, api, tile, toast, sheet, seg, selectorMes, moverMes, fechaLarga, plural, conCuentaGoogle } from "./lib";
 import { icon } from "./icons";
 import { state, esSocia, refrescar } from "./state";
 
@@ -140,8 +140,8 @@ export function seccionCalendario(g: Google | null) {
     } }, "Conectar calendario");
     caja.replaceChildren(
       h("h2", { class: "sec" }, "1. Copia el enlace en Google"),
-      h("p", { class: "foot" }, "En un computador abre la configuración de Google Calendar, elige el calendario del spa a la izquierda y baja hasta «Dirección secreta en formato iCal». Cópiala."),
-      h("div", { class: "botonera" }, h("a", { class: "pill sm", href: "https://calendar.google.com/calendar/u/0/r/settings", target: "_blank", rel: "noopener" }, "Abrir Google Calendar")),
+      h("p", { class: "foot" }, "Hazlo en un computador. Elige la cuenta del spa, toca el calendario en la lista de la izquierda y baja hasta «Dirección secreta en formato iCal». Cópiala: termina en basic.ics."),
+      h("div", { class: "botonera" }, h("a", { class: "pill sm", href: conCuentaGoogle("https://calendar.google.com/calendar/r/settings"), target: "_blank", rel: "noopener" }, "Abrir Google Calendar")),
       h("h2", { class: "sec" }, "2. Pégalo aquí"),
       h("div", { class: "group" }, h("div", { class: "field" }, h("label", { for: "gc-e" }, "Enlace secreto"), enlace)), ok,
       h("p", { class: "foot" }, "Las citas de Google aparecen en la Agenda. Lo que agendes aquí no se escribe en Google. Quien tenga ese enlace puede ver el calendario: se guarda cifrado y no se vuelve a mostrar."));
