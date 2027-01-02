@@ -20,6 +20,7 @@ import (
 const (
 	cadaCuantoGoogle = 10 * time.Minute
 	antesDeLaCita    = 30 * time.Minute
+	topeCalendarios  = 5
 )
 
 // reloj es la hora de pared de Bogotá, como se guarda en la agenda.
@@ -34,15 +35,23 @@ func (s *Server) verAgenda(w http.ResponseWriter, r *http.Request) {
 	}
 	citas, err1 := s.st.Citas(r.Context(), desde, hasta)
 	eventos, err2 := s.st.EventosGoogle(r.Context(), desde, hasta)
-	g, ok, err3 := s.st.CalendarioGoogle(r.Context())
+	gs, err3 := s.st.CalendariosGoogle(r.Context())
 	if err := errors.Join(err1, err2, err3); err != nil {
 		failErr(w, err)
 		return
 	}
-	google := map[string]any{"conectado": ok, "error": g.Error}
-	if g.Leido.Valid {
-		google["leido"] = g.Leido.Time
+	calendarios, mal := []map[string]any{}, ""
+	for _, g := range gs {
+		c := map[string]any{"id": g.ID, "nombre": g.Nombre, "error": g.Error}
+		if g.Leido.Valid {
+			c["leido"] = g.Leido.Time
+		}
+		if mal == "" {
+			mal = g.Error
+		}
+		calendarios = append(calendarios, c)
 	}
+	google := map[string]any{"conectado": len(gs) > 0, "error": mal, "calendarios": calendarios}
 	writeJSON(w, 200, map[string]any{"citas": citas, "eventos": eventos, "google": google})
 }
 
@@ -126,10 +135,25 @@ func (s *Server) conectarGoogle(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.leyendoAgenda.Lock()
-	err = s.st.ConectarCalendario(r.Context(), s.caja.Cifrar(enlace))
-	s.leyendoAgenda.Unlock()
-	if err == nil {
-		err = s.leerGoogle(r.Context())
+	defer s.leyendoAgenda.Unlock()
+	gs, err := s.st.CalendariosGoogle(r.Context())
+	if err != nil {
+		failErr(w, err)
+		return
+	}
+	g := store.CalendarioGoogle{}
+	for _, x := range gs { // volver a pegar el mismo calendario cambia su enlace, no lo repite
+		if e, err := s.caja.Descifrar(x.Enlace); err == nil && agenda.Calendario(e) == agenda.Calendario(enlace) {
+			g = x
+		}
+	}
+	if g.ID == 0 && len(gs) >= topeCalendarios {
+		fail(w, 400, "ya hay cinco calendarios conectados: quita uno antes de agregar otro")
+		return
+	}
+	g.Enlace, g.Error = s.caja.Cifrar(enlace), ""
+	if g.ID, err = s.st.ConectarCalendario(r.Context(), g.ID, g.Enlace); err == nil {
+		err = s.leerCalendario(r.Context(), g)
 	}
 	if err != nil {
 		failErr(w, err)
@@ -139,22 +163,33 @@ func (s *Server) conectarGoogle(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) desconectarGoogle(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.Atoi(r.PathValue("id"))
+	if err != nil {
+		fail(w, 400, "ese calendario no existe")
+		return
+	}
 	s.leyendoAgenda.Lock()
 	defer s.leyendoAgenda.Unlock()
-	if err := s.st.DesconectarCalendario(r.Context()); err != nil {
+	if err := s.st.DesconectarCalendario(r.Context(), id); err != nil {
 		failErr(w, err)
 		return
 	}
-	writeJSON(w, 200, map[string]bool{"conectado": false})
+	writeJSON(w, 200, map[string]bool{"ok": true})
 }
 
+// leerGoogle lee todos; si uno falla, los demás siguen.
 func (s *Server) leerGoogle(ctx context.Context) error {
 	s.leyendoAgenda.Lock()
 	defer s.leyendoAgenda.Unlock()
-	g, ok, err := s.st.CalendarioGoogle(ctx)
-	if err != nil || !ok {
-		return err
+	gs, err := s.st.CalendariosGoogle(ctx)
+	for _, g := range gs {
+		err = errors.Join(err, s.leerCalendario(ctx, g))
 	}
+	return err
+}
+
+// leerCalendario se llama con leyendoAgenda tomado.
+func (s *Server) leerCalendario(ctx context.Context, g store.CalendarioGoogle) error {
 	enlace, err := s.caja.Descifrar(g.Enlace)
 	var b []byte
 	if err == nil {
@@ -167,16 +202,17 @@ func (s *Server) leerGoogle(ctx context.Context) error {
 	}
 	if err != nil {
 		if ctx.Err() == nil {
-			s.st.ErrorCalendario(ctx, err.Error())
+			s.st.ErrorCalendario(ctx, g.ID, err.Error())
 			if g.Error == "" {
-				s.notificar(ctx, store.Aviso{Clave: "google-mal-" + s.reloj().Format("2006-01-02"), Tipo: "problema", Titulo: "Google Calendar dejó de actualizarse", Texto: "Revisa la conexión en Ajustes.", Ruta: "ajustes/calendario", SoloSocias: true})
+				s.notificar(ctx, store.Aviso{Clave: fmt.Sprintf("google-mal-%d-%s", g.ID, s.reloj().Format("2006-01-02")), Tipo: "problema", Titulo: "Google Calendar dejó de actualizarse", Texto: "Revisa la conexión en Ajustes.", Ruta: "ajustes/calendario", SoloSocias: true})
 			}
 		}
 		return err
 	}
-	n, err := s.st.ReemplazarEventos(ctx, xs, ahora)
+	nombre := agenda.Nombre(b)
+	n, err := s.st.ReemplazarEventos(ctx, g.ID, nombre, xs, ahora)
 	if err == nil && n > 0 {
-		s.notificar(ctx, store.Aviso{Clave: "google-" + strconv.FormatInt(ahora.UnixNano(), 36), Tipo: "cita", Titulo: contar(n, "evento nuevo", "eventos nuevos") + " en Google Calendar", Texto: "Ya están en la agenda.", Ruta: "agenda"})
+		s.notificar(ctx, store.Aviso{Clave: fmt.Sprintf("google-%d-%s", g.ID, strconv.FormatInt(ahora.UnixNano(), 36)), Tipo: "cita", Titulo: contar(n, "cita nueva", "citas nuevas") + " en Google Calendar", Texto: "Calendario " + nombre + ".", Ruta: "agenda"})
 	}
 	return err
 }

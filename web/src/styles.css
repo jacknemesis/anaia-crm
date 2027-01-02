@@ -453,6 +453,7 @@ img.receipt { width: 100%; border-radius: 20px; box-shadow: var(--shadow); }
 .globo figcaption { margin: 4px 6px 2px; font-size: 12.5px; color: var(--muted); }
 .qr { min-height: 284px; display: grid; place-content: center; justify-items: center; gap: 12px; text-align: center; background: #fff; border-radius: 24px; box-shadow: var(--shadow); padding: 12px; color: var(--ink-2); }
 .qr img { display: block; width: 260px; height: 260px; }
+.pasos { margin: 6px 0 14px; padding-left: 24px; line-height: 1.45; font-size: 15px; } .pasos li { margin: 7px 0; }
 .pasos-qr { margin: 0; padding-left: 22px; line-height: 1.7; font-size: 15px; }
 
 /* ---------- conciliar ---------- */
@@ -607,13 +608,17 @@ button.row, .cat, .kpi, .mosaico button, .pill, .btn2, .person, .bol, .evento { 
 .rejilla .fuera { color: #A69BAE; }
 .rejilla .hoy { color: var(--rose-ink); font-weight: 750; }
 .rejilla button span { position: absolute; left: 0; right: 0; bottom: 8px; display: flex; justify-content: center; gap: 3px; height: 5px; }
-.rejilla i, .leyenda i { width: 5px; height: 5px; border-radius: 50%; background: #D9779A; } .rejilla i.sky, .leyenda i.sky { background: #6FA6DB; }
-.leyenda { display: flex; align-items: center; gap: 6px; } .leyenda i { width: 7px; height: 7px; } .leyenda i + i, .leyenda i.sky { margin-left: 10px; }
+.rejilla i, .leyenda i { width: 5px; height: 5px; border-radius: 50%; background: #D9779A; } .rejilla i.sky, .leyenda i.sky { background: #6FA6DB; } .rejilla i.lav, .leyenda i.lav { background: #9A83D6; } .rejilla i.peach, .leyenda i.peach { background: #E0936B; } .rejilla i.mint, .leyenda i.mint { background: #5FAE86; } .rejilla i.butter, .leyenda i.butter { background: #C9A23F; }
+.leyenda { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; } .leyenda i { width: 7px; height: 7px; } .leyenda i:not(:first-child) { margin-left: 10px; }
 @media (min-width: 1000px) { .rejilla button { height: 64px; padding-bottom: 10px; } .rejilla button::before { inset: 3px calc(50% - 27px); } .rejilla button span { bottom: 13px; } }
 .dia-agenda .sec { align-items: center; } .dia-agenda .cuantas { margin-left: 8px; }
 .eventos { display: grid; gap: 8px; }
 .evento { display: flex; align-items: center; gap: 12px; width: 100%; padding: 12px 14px; text-align: left; border: 1px solid var(--borde); border-radius: 20px; box-shadow: var(--shadow); background: linear-gradient(100deg, var(--rose), rgba(255,255,255,.85) 42%); }
 .evento.sky { background: linear-gradient(100deg, var(--sky), rgba(255,255,255,.85) 42%); }
+.evento.lav { background: linear-gradient(100deg, var(--lav), rgba(255,255,255,.85) 42%); }
+.evento.peach { background: linear-gradient(100deg, var(--peach), rgba(255,255,255,.85) 42%); }
+.evento.mint { background: linear-gradient(100deg, var(--mint), rgba(255,255,255,.85) 42%); }
+.evento.butter { background: linear-gradient(100deg, var(--butter), rgba(255,255,255,.85) 42%); }
 button.evento { cursor: pointer; transition: transform .25s var(--resorte); } button.evento:active { transform: scale(.97); }
 .evento .h { flex: none; width: 82px; white-space: nowrap; font-size: 14px; font-weight: 650; font-variant-numeric: tabular-nums; }
 .evento .txt { flex: 1; min-width: 0; }

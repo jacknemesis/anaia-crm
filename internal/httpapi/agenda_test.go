@@ -7,6 +7,7 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -67,8 +68,16 @@ func TestAgenda(t *testing.T) {
 	defer push.Close()
 	s.pushPermitido = func(e string) bool { return strings.HasPrefix(e, push.URL) }
 	s.clientePush = push.Client()
-	cal := "BEGIN:VCALENDAR\nEND:VCALENDAR\n"
-	s.bajarCalendario = func(context.Context, string) ([]byte, error) { return []byte(cal), nil }
+	cal, fresha := "BEGIN:VCALENDAR\nEND:VCALENDAR\n", ""
+	s.bajarCalendario = func(_ context.Context, e string) ([]byte, error) {
+		if strings.Contains(e, "fresha") {
+			if fresha == "" {
+				return nil, errors.New("caído")
+			}
+			return []byte(fresha), nil
+		}
+		return []byte(cal), nil
+	}
 	srv := s.Handler()
 	type m = map[string]any
 	tok := map[int]string{}
@@ -160,7 +169,42 @@ func TestAgenda(t *testing.T) {
 	if len(guardado) == 0 || bytes.Contains(guardado, []byte("private")) {
 		t.Fatal("el enlace quedó sin cifrar")
 	}
-	pedir(1, 200, "DELETE", "/api/agenda/google", nil, nil)
+
+	// Segundo calendario: trae lo suyo, no repite la cita copiada y su caída no frena al otro.
+	dos := strings.Replace(enlace, "a%40b.c", "fresha%40b.c", 1)
+	fresha = "BEGIN:VCALENDAR\nX-WR-CALNAME:Fresha\\, spa\n" + ev("copia") + strings.Replace(ev("f"), "Masaje", "Capilar", 1) + "END:VCALENDAR\n"
+	pedir(1, 200, "PUT", "/api/agenda/google", m{"enlace": dos}, nil)
+	pedir(1, 200, "PUT", "/api/agenda/google", m{"enlace": strings.Replace(dos, "private-1", "private-2", 1)}, nil)
+	var ag2 struct {
+		Eventos []m
+		Google  struct {
+			Error       string
+			Calendarios []struct {
+				ID            int
+				Nombre, Error string
+			}
+		}
+	}
+	ver := "/api/agenda?desde=" + h.AddDate(0, 0, -1).Format("2006-01-02") + "&hasta=" + h.AddDate(0, 0, 3).Format("2006-01-02")
+	pedir(3, 200, "GET", ver, nil, &ag2)
+	cs := ag2.Google.Calendarios
+	if len(cs) != 2 || cs[1].Nombre != "Fresha, spa" || len(ag2.Eventos) != 3 {
+		t.Fatalf("dos calendarios: %+v", ag2)
+	}
+	fresha, cal = "", "BEGIN:VCALENDAR\n"+ev("a")+ev("b")+ev("c")+"END:VCALENDAR\n"
+	if s.leerGoogle(ctx) == nil {
+		t.Fatal("no dijo que uno falló")
+	}
+	pedir(3, 200, "GET", ver, nil, &ag2)
+	if cs = ag2.Google.Calendarios; len(ag2.Eventos) != 4 || cs[0].Error != "" || cs[1].Error == "" {
+		t.Fatalf("uno caído: %+v", ag2)
+	}
+	pedir(3, 403, "DELETE", fmt.Sprintf("/api/agenda/google/%d", cs[1].ID), nil, nil)
+	pedir(1, 200, "DELETE", fmt.Sprintf("/api/agenda/google/%d", cs[1].ID), nil, nil)
+	pedir(3, 200, "GET", ver, nil, &ag2)
+	if len(ag2.Google.Calendarios) != 1 || len(ag2.Eventos) != 3 {
+		t.Fatalf("al quitar uno: %+v", ag2)
+	}
 
 	// Un equipo que ya no existe se borra solo.
 	time.Sleep(200 * time.Millisecond)

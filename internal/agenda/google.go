@@ -42,6 +42,28 @@ func Enlace(s string) (string, error) {
 	return s, nil
 }
 
+// Calendario dice de qué calendario es un enlace; la clave secreta puede cambiar.
+func Calendario(enlace string) string {
+	id, _, _ := strings.Cut(strings.TrimPrefix(enlace, "https://calendar.google.com/calendar/ical/"), "/")
+	return strings.ToLower(strings.ReplaceAll(id, "%40", "@"))
+}
+
+var nombreCalendario = regexp.MustCompile(`(?m)^X-WR-CALNAME[^:\n]*:(.*)$`)
+
+// Nombre es como se llama el calendario en Google.
+func Nombre(b []byte) string {
+	texto := strings.NewReplacer("\n ", "", "\n\t", "").Replace(strings.ReplaceAll(string(b[:min(len(b), 20000)]), "\r\n", "\n"))
+	m := nombreCalendario.FindStringSubmatch(texto)
+	if m == nil {
+		return "Google Calendar"
+	}
+	r := []rune(strings.TrimSpace(strings.ToValidUTF8(destapar(m[1]), "")))
+	if len(r) == 0 {
+		return "Google Calendar"
+	}
+	return string(r[:min(len(r), 120)])
+}
+
 var cliente = &http.Client{Timeout: 30 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 
 // Bajar trae el calendario. Los errores nunca llevan el enlace, que es secreto.

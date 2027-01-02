@@ -5,13 +5,15 @@ import { icon } from "./icons";
 import { state, esSocia, refrescar } from "./state";
 
 interface Cita { id: number; inicio: string; minutos: number; clienta: string; servicio: string; telefono: string; nota: string; estado: string; creo: string }
-interface Evento { inicio: string; fin: string; todo_el_dia: boolean; titulo: string }
-export interface Google { conectado: boolean; error: string; leido?: string }
+interface Evento { inicio: string; fin: string; todo_el_dia: boolean; titulo: string; calendario: number }
+interface Calendario { id: number; nombre: string; error: string; leido?: string }
+export interface Google { conectado: boolean; error: string; calendarios: Calendario[] }
 
 let dia = "", mes = "", giro = 0;
 const iso = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 const sumar = (f: string, n: number) => { const d = new Date(f + "T12:00:00"); d.setDate(d.getDate() + n); return iso(d); };
 export const horaDe = (f: string) => new Date(f).toLocaleTimeString("es-CO", { hour: "numeric", minute: "2-digit" }).replace(/\s/g, "\u00a0");
+const tonos = ["sky", "lav", "peach", "mint", "butter"];
 const estados: Record<string, string> = { agendada: "Agendada", atendida: "Atendida", no_vino: "No vino", cancelada: "Cancelada" };
 
 export async function vistaAgenda(root: HTMLElement) {
@@ -22,6 +24,9 @@ export async function vistaAgenda(root: HTMLElement) {
   const primero = `${mes}-01`;
   const desde = sumar(primero, -((new Date(primero + "T12:00:00").getDay() + 6) % 7));
   const r = await api<{ citas: Cita[]; eventos: Evento[]; google: Google }>("GET", `/api/agenda?desde=${desde}&hasta=${sumar(desde, 42)}`);
+
+  // Cada calendario de Google conserva su color en el mes, la lista y la leyenda.
+  const cal = (id: number) => { const i = r.google.calendarios.findIndex((c) => c.id === id); return { color: tonos[Math.max(i, 0) % tonos.length], nombre: r.google.calendarios[i]?.nombre || "Google Calendar" }; };
 
   const irMes = (m: string) => {
     giro = m > mes ? 1 : -1;
@@ -34,7 +39,7 @@ export async function vistaAgenda(root: HTMLElement) {
   const lista = h("section", { class: "dia-agenda", "aria-live": "polite" });
   const pintarDia = (animar: boolean) => {
     const citas = r.citas.filter((c) => c.inicio.startsWith(dia)), eventos = delDia(dia);
-    const todo = [...eventos.map((e) => ({ o: e.todo_el_dia ? "" : e.inicio, n: filaEvento(e) })), ...citas.map((c) => ({ o: c.inicio, n: filaCita(c) }))].sort((a, b) => a.o.localeCompare(b.o));
+    const todo = [...eventos.map((e) => ({ o: e.todo_el_dia ? "" : e.inicio, n: filaEvento(e, cal(e.calendario)) })), ...citas.map((c) => ({ o: c.inicio, n: filaCita(c) }))].sort((a, b) => a.o.localeCompare(b.o));
     const vivas = citas.filter((c) => c.estado !== "cancelada").length + eventos.length;
     lista.replaceChildren(
       h("h2", { class: "sec" }, h("span", {}, dia === hoy ? "Hoy" : fechaLarga(dia), h("small", { class: "cuantas" }, vivas ? plural(vivas, "cita", "citas") : "")),
@@ -46,8 +51,8 @@ export async function vistaAgenda(root: HTMLElement) {
   // La última fila sobra cuando es toda del mes siguiente.
   const semanas = dias[35].slice(0, 7) === mes ? 42 : dias[28].slice(0, 7) === mes ? 35 : 28;
   const botones = dias.slice(0, semanas).map((f) => {
-    const n = r.citas.filter((c) => c.inicio.startsWith(f) && c.estado !== "cancelada").length, g = delDia(f).length;
-    const puntos = [...Array(Math.min(n, 3)).fill("rose"), ...Array(Math.min(g, 3)).fill("sky")].slice(0, 4);
+    const n = r.citas.filter((c) => c.inicio.startsWith(f) && c.estado !== "cancelada").length, deG = delDia(f), g = deG.length;
+    const puntos = [...Array(Math.min(n, 3)).fill("rose"), ...deG.slice(0, 3).map((e) => cal(e.calendario).color)].slice(0, 4);
     const b = h("button", { class: [f.slice(0, 7) === mes ? "" : "fuera", f === hoy ? "hoy" : ""].join(" "), "aria-label": `${fechaLarga(f)}, ${n + g ? plural(n + g, "cita", "citas") : "sin citas"}`, "aria-pressed": String(f === dia), onclick: () => {
       if (f.slice(0, 7) !== mes) { irMes(f.slice(0, 7)); dia = f; return; }
       dia = f;
@@ -73,7 +78,7 @@ export async function vistaAgenda(root: HTMLElement) {
 
 function filaGoogle(g: Google) {
   if (!esSocia()) return "";
-  if (g.conectado && !g.error) return h("p", { class: "foot leyenda" }, h("i", { class: "rose" }), "Citas de aquí", h("i", { class: "sky" }), "Google Calendar");
+  if (g.conectado && !g.error) return h("p", { class: "foot leyenda" }, h("i", { class: "rose" }), "Citas de aquí", g.calendarios.map((c, i) => [h("i", { class: tonos[i % tonos.length] }), c.nombre || "Google Calendar"]).flat());
   return h("div", { class: "group", style: "margin-top:12px" }, h("button", { class: "row", onclick: () => (location.hash = "#/ajustes/calendario") }, tile("google", g.error ? "peach" : "sky"),
     h("div", { class: "txt" }, h("div", { class: "t" }, g.error ? "Google Calendar no se actualiza" : "Conectar Google Calendar"), h("div", { class: "s" }, g.error || "Para ver sus citas aquí mismo")), icon("right")));
 }
@@ -85,9 +90,9 @@ function filaCita(c: Cita) {
     h("span", { class: "h" }, horaDe(c.inicio)), h("span", { class: "txt" }, h("b", {}, c.clienta), h("small", {}, [c.servicio, duracion(c.minutos)].filter(Boolean).join(", "))),
     c.estado !== "agendada" ? h("span", { class: "chip" + (c.estado === "atendida" ? " mint" : "") }, estados[c.estado]) : "");
 }
-function filaEvento(e: Evento) {
-  return h("div", { class: "evento sky" }, h("span", { class: "h" }, e.todo_el_dia ? "Todo el día" : horaDe(e.inicio)),
-    h("span", { class: "txt" }, h("b", {}, e.titulo || "Sin título"), h("small", {}, e.todo_el_dia ? "Google Calendar" : ["Google Calendar", duracion(Math.round((+new Date(e.fin) - +new Date(e.inicio)) / 60000))].filter(Boolean).join(", "))));
+function filaEvento(e: Evento, c: { color: string; nombre: string }) {
+  return h("div", { class: "evento " + c.color }, h("span", { class: "h" }, e.todo_el_dia ? "Todo el día" : horaDe(e.inicio)),
+    h("span", { class: "txt" }, h("b", {}, e.titulo || "Sin título"), h("small", {}, e.todo_el_dia ? c.nombre : [c.nombre, duracion(Math.round((+new Date(e.fin) - +new Date(e.inicio)) / 60000))].filter(Boolean).join(", "))));
 }
 
 function abrirCita(c?: Cita) {
@@ -140,22 +145,28 @@ export function seccionCalendario(g: Google | null) {
     } }, "Conectar calendario");
     caja.replaceChildren(
       h("h2", { class: "sec" }, "1. Copia el enlace en Google"),
-      h("p", { class: "foot" }, "Hazlo en un computador. Elige la cuenta del spa, toca el calendario en la lista de la izquierda y baja hasta «Dirección secreta en formato iCal». Cópiala: termina en basic.ics."),
+      h("ol", { class: "pasos" },
+        h("li", {}, "Abre Google Calendar en un computador y elige la cuenta del spa."),
+        h("li", {}, "A la izquierda, en «Configuración de mis calendarios», toca el que quieres traer."),
+        h("li", {}, "Baja casi hasta el final, hasta «Integrar el calendario»."),
+        h("li", {}, "Copia la «Dirección secreta en formato iCal». Termina en basic.ics.")),
       h("div", { class: "botonera" }, h("a", { class: "pill sm", href: conCuentaGoogle("https://calendar.google.com/calendar/r/settings"), target: "_blank", rel: "noopener" }, "Abrir Google Calendar")),
       h("h2", { class: "sec" }, "2. Pégalo aquí"),
       h("div", { class: "group" }, h("div", { class: "field" }, h("label", { for: "gc-e" }, "Enlace secreto"), enlace)), ok,
       h("p", { class: "foot" }, "Las citas de Google aparecen en la Agenda. Lo que agendes aquí no se escribe en Google. Quien tenga ese enlace puede ver el calendario: se guarda cifrado y no se vuelve a mostrar."));
   };
   if (!g?.conectado) { formulario(); return caja; }
-  const quitar = h("button", { class: "pill sm riesgo", onclick: async () => {
-    quitar.disabled = true;
-    try { await api("DELETE", "/api/agenda/google"); toast("Google Calendar desconectado"); refrescar(); }
-    catch (e: any) { toast(e.message, true); quitar.disabled = false; }
-  } }, "Desconectar");
+  const cuando = (f?: string) => f ? "Leído " + new Date(f).toLocaleString("es-CO", { timeZone: "America/Bogota", day: "numeric", month: "short", hour: "numeric", minute: "2-digit" }) : "Todavía no se ha leído";
   caja.replaceChildren(
-    g.error ? h("div", { class: "lock", style: "margin-bottom:14px" }, icon("alert"), g.error) : "",
-    h("div", { class: "group" }, h("div", { class: "field" }, h("span", { class: "l" }, "Última lectura"), h("span", { class: "dato" }, g.leido ? new Date(g.leido).toLocaleString("es-CO", { timeZone: "America/Bogota", day: "numeric", month: "short", hour: "numeric", minute: "2-digit" }) : "Todavía no"))),
-    h("div", { class: "botonera" }, h("button", { class: "pill sm", onclick: formulario }, "Cambiar enlace"), quitar),
-    h("p", { class: "foot" }, "Se lee cada diez minutos. Lo que agendes aquí no se escribe en Google."));
+    h("div", { class: "group" }, g.calendarios.map((c, i) => {
+      const quitar = h("button", { class: "pill sm riesgo", "aria-label": `Quitar ${c.nombre || "calendario"}`, onclick: async () => {
+        quitar.disabled = true;
+        try { await api("DELETE", `/api/agenda/google/${c.id}`); toast("Calendario quitado"); refrescar(); }
+        catch (e: any) { toast(e.message, true); quitar.disabled = false; }
+      } }, "Quitar");
+      return h("div", { class: "row" }, tile("google", tonos[i % tonos.length]), h("div", { class: "txt" }, h("div", { class: "t dos" }, c.nombre || "Google Calendar"), h("div", { class: "s larga" }, c.error || cuando(c.leido))), quitar);
+    })),
+    g.calendarios.length < 5 ? h("div", { class: "botonera" }, h("button", { class: "pill sm", onclick: formulario }, icon("plus"), "Agregar otro calendario")) : "",
+    h("p", { class: "foot" }, "Se leen cada diez minutos. Si una cita está en dos calendarios, aparece una sola vez. Lo que agendes aquí no se escribe en Google."));
   return caja;
 }

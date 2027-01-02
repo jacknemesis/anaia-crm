@@ -98,7 +98,7 @@ func (s *Server) Handler() http.Handler {
 	h("POST /api/agenda/citas", todos, s.guardarCita)
 	h("PUT /api/agenda/citas/{id}", todos, s.guardarCita)
 	h("PUT /api/agenda/google", socias, s.conectarGoogle)
-	h("DELETE /api/agenda/google", socias, s.desconectarGoogle)
+	h("DELETE /api/agenda/google/{id}", socias, s.desconectarGoogle)
 	h("GET /api/avisos", todos, s.verAvisos)
 	h("POST /api/avisos/vistos", todos, s.marcarAvisos)
 	h("GET /api/push", todos, s.verPush)
