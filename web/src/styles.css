@@ -609,7 +609,7 @@ button.row, .cat, .kpi, .mosaico button, .pill, .btn2, .person, .bol, .evento { 
 .rejilla .hoy { color: var(--rose-ink); font-weight: 750; }
 .rejilla button span { position: absolute; left: 0; right: 0; bottom: 8px; display: flex; justify-content: center; gap: 3px; height: 5px; }
 .rejilla i, .leyenda i { width: 5px; height: 5px; border-radius: 50%; background: #D9779A; } .rejilla i.sky, .leyenda i.sky { background: #6FA6DB; } .rejilla i.lav, .leyenda i.lav { background: #9A83D6; } .rejilla i.peach, .leyenda i.peach { background: #E0936B; } .rejilla i.mint, .leyenda i.mint { background: #5FAE86; } .rejilla i.butter, .leyenda i.butter { background: #C9A23F; }
-.leyenda { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; } .leyenda i { width: 7px; height: 7px; } .leyenda i:not(:first-child) { margin-left: 10px; }
+.leyenda { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 16px; } .leyenda span { display: inline-flex; align-items: center; gap: 6px; } .leyenda i { flex: none; width: 7px; height: 7px; }
 @media (min-width: 1000px) { .rejilla button { height: 64px; padding-bottom: 10px; } .rejilla button::before { inset: 3px calc(50% - 27px); } .rejilla button span { bottom: 13px; } }
 .dia-agenda .sec { align-items: center; } .dia-agenda .cuantas { margin-left: 8px; }
 .eventos { display: grid; gap: 8px; }

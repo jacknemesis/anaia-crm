@@ -78,7 +78,7 @@ export async function vistaAgenda(root: HTMLElement) {
 
 function filaGoogle(g: Google) {
   if (!esSocia()) return "";
-  if (g.conectado && !g.error) return h("p", { class: "foot leyenda" }, h("i", { class: "rose" }), "Citas de aquí", g.calendarios.map((c, i) => [h("i", { class: tonos[i % tonos.length] }), c.nombre || "Google Calendar"]).flat());
+  if (g.conectado && !g.error) return h("p", { class: "foot leyenda" }, h("span", {}, h("i", { class: "rose" }), "Citas de aquí"), g.calendarios.map((c, i) => h("span", {}, h("i", { class: tonos[i % tonos.length] }), c.nombre || "Google Calendar")));
   return h("div", { class: "group", style: "margin-top:12px" }, h("button", { class: "row", onclick: () => (location.hash = "#/ajustes/calendario") }, tile("google", g.error ? "peach" : "sky"),
     h("div", { class: "txt" }, h("div", { class: "t" }, g.error ? "Google Calendar no se actualiza" : "Conectar Google Calendar"), h("div", { class: "s" }, g.error || "Para ver sus citas aquí mismo")), icon("right")));
 }
