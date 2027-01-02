@@ -196,6 +196,28 @@ func TestWhatsApp(t *testing.T) {
 		t.Fatal("no se pudo devolver a la lista")
 	}
 
+	// Cierre del turno: se carga una sola vez y, si falla, el mensaje vuelve a la lista.
+	st.DB.Exec(`INSERT INTO whatsapp_mensaje(grupo,wa_id,enviado_en,tipo,texto) VALUES (?,'E',NOW(),'texto','cierre')`, grupo)
+	var idCierre int64
+	st.DB.QueryRow(`SELECT id FROM whatsapp_mensaje WHERE grupo=? AND wa_id='E'`, grupo).Scan(&idCierre)
+	f := time.Now().Format("2006-01-02")
+	st.DB.Exec(`DELETE FROM arqueo_caja WHERE fecha=?`, f)
+	cierre := map[string]any{"fecha": f, "ventas_bancolombia": 1000, "contado": 1, "whatsapp_id": idCierre}
+	if c, _ := js("POST", "/api/dia", staff, cierre); c != 403 || estado(idCierre) != "pendiente" {
+		t.Fatal("planta cargó un cierre del grupo:", c)
+	}
+	n0 := contar()
+	if c, _ := js("POST", "/api/dia", soc, cierre); c == 201 || estado(idCierre) != "pendiente" || contar() != n0 {
+		t.Fatal("sin cuadrar ni explicar no debe entrar:", c, estado(idCierre))
+	}
+	cierre["nota"] = "ficticio"
+	if c, b := js("POST", "/api/dia", soc, cierre); c != 201 || estado(idCierre) != "registrado" || contar() != n0+1 {
+		t.Fatal(c, b, estado(idCierre))
+	}
+	if c, _ := js("POST", "/api/dia", soc, cierre); c == 201 || contar() != n0+1 {
+		t.Fatal("el mismo cierre entró dos veces")
+	}
+
 	// Correo: solo socias, y una clave que no se pudo comprobar no se guarda.
 	if c, _ := js("GET", "/api/correo", staff, nil); c != 403 {
 		t.Fatal("planta ve el correo")

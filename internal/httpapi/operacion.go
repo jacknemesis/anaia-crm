@@ -53,6 +53,7 @@ func (s *Server) guardarDia(w http.ResponseWriter, r *http.Request) {
 		Citas             int    `json:"citas"`
 		Contado           int64  `json:"contado"`
 		Nota              string `json:"nota"`
+		WhatsappID        int64  `json:"whatsapp_id"`
 	}
 	if err := decode(r, &in); err != nil {
 		failErr(w, err)
@@ -67,6 +68,27 @@ func (s *Server) guardarDia(w http.ResponseWriter, r *http.Request) {
 		fail(w, 400, "no se puede cerrar un día que todavía no llega")
 		return
 	}
+	// Si el cierre viene de un mensaje del turno, se aparta para no cargarlo dos veces.
+	u, guardado := usuario(r), false
+	if in.WhatsappID != 0 {
+		if !u.EsSocia() {
+			fail(w, 403, "solo las socias registran lo que llega del grupo")
+			return
+		}
+		if _, err := s.st.WATomar(r.Context(), in.WhatsappID, u.ID); err != nil {
+			failErr(w, err)
+			return
+		}
+		defer func() {
+			ctx, cerrar := context.WithoutCancel(r.Context()), s.st.WASoltar
+			if guardado {
+				cerrar = s.st.WARegistrado
+			}
+			if err := cerrar(ctx, in.WhatsappID, u.ID); err != nil {
+				slog.Error("whatsapp: cerrar mensaje", "id", in.WhatsappID, "err", err)
+			}
+		}()
+	}
 	c, err := s.st.GuardarDia(r.Context(), store.EntradaDia{
 		Fecha: fecha, VentasEfectivo: in.VentasEfectivo, VentasBancolombia: in.VentasBancolombia,
 		VentasDatafono: in.VentasDatafono, CanjesRegalo: in.CanjesRegalo, Citas: in.Citas,
@@ -80,6 +102,7 @@ func (s *Server) guardarDia(w http.ResponseWriter, r *http.Request) {
 		failErr(w, err)
 		return
 	}
+	guardado = true
 	writeJSON(w, 201, c)
 }
 

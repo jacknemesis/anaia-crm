@@ -179,9 +179,14 @@ func (s *Store) WAPendientes(ctx context.Context) ([]MensajeWA, error) {
 		var l struct {
 			Monto int64
 			Fecha string
+			Clase string
 		}
 		if json.Unmarshal(m.Lectura, &l) != nil || l.Monto <= 0 {
 			continue
+		}
+		signo := -1
+		if l.Clase == "ingreso" {
+			signo = 1
 		}
 		dia := m.Enviado
 		if f, err := time.ParseInLocation("2006-01-02", l.Fecha, m.Enviado.Location()); err == nil {
@@ -189,8 +194,8 @@ func (s *Store) WAPendientes(ctx context.Context) ([]MensajeWA, error) {
 		}
 		rows, err := s.DB.QueryContext(ctx, `SELECT m.id, DATE_FORMAT(m.fecha_pago,'%Y-%m-%d'), m.descripcion, COALESCE(c.nombre,'')
 			FROM movimiento m LEFT JOIN cuenta c ON c.id=m.cuenta_id
-			WHERE m.monto=? AND m.signo=-1 AND m.fecha_pago BETWEEN ? AND ? ORDER BY m.fecha_pago DESC, m.id DESC LIMIT 3`,
-			l.Monto, dia.AddDate(0, 0, -5).Format("2006-01-02"), dia.AddDate(0, 0, 5).Format("2006-01-02"))
+			WHERE m.monto=? AND m.signo=? AND m.fecha_pago BETWEEN ? AND ? ORDER BY m.fecha_pago DESC, m.id DESC LIMIT 3`,
+			l.Monto, signo, dia.AddDate(0, 0, -5).Format("2006-01-02"), dia.AddDate(0, 0, 5).Format("2006-01-02"))
 		if err != nil {
 			return nil, err
 		}

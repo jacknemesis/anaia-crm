@@ -118,7 +118,7 @@ func (s *Server) SeguirWhatsApp(ctx context.Context) {
 		}
 		if n, u, err := s.st.WANuevos(ctx, ultimo); err == nil && n > 0 {
 			ultimo = u
-			s.notificar(ctx, store.Aviso{Clave: fmt.Sprintf("grupo-%d", u), Tipo: "grupo", Titulo: contar(n, "gasto del grupo", "gastos del grupo") + " por revisar", Texto: "Llegó por WhatsApp.", Ruta: "conciliar", SoloSocias: true})
+			s.notificar(ctx, store.Aviso{Clave: fmt.Sprintf("grupo-%d", u), Tipo: "grupo", Titulo: contar(n, "mensaje de los grupos", "mensajes de los grupos") + " por revisar", Texto: "Llegó por WhatsApp.", Ruta: "conciliar", SoloSocias: true})
 		}
 		select {
 		case <-ctx.Done():
@@ -221,7 +221,7 @@ func (s *Server) leerWA(ctx context.Context, hasta time.Time) error {
 				return err
 			}
 		}
-		l, err := s.lector.LeerMensaje(ctx, foto, m.Mime, m.Autor, m.Texto, contexto, m.Enviado.In(s.loc))
+		l, err := s.lector.LeerMensaje(ctx, foto, m.Mime, m.GrupoNombre, m.Autor, m.Texto, contexto, m.Enviado.In(s.loc))
 		if err != nil {
 			if ctx.Err() != nil {
 				return ctx.Err()
@@ -233,7 +233,7 @@ func (s *Server) leerWA(ctx context.Context, hasta time.Time) error {
 			continue
 		}
 		// Ante la duda, se muestra: una foto con valor nunca se esconde.
-		mostrar := l.Clase == "gasto" || (m.Archivo != "" && l.Monto > 0 && l.Clase == "otro") || (m.Tipo == "foto" && m.Archivo == "")
+		mostrar := l.Clase != "otro" || (m.Archivo != "" && l.Monto > 0) || (m.Tipo == "foto" && m.Archivo == "")
 		if err := s.st.WALeido(ctx, m, l, mostrar); err != nil {
 			return err
 		}
