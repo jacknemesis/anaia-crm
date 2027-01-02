@@ -6,20 +6,21 @@ import { icon, estiloCuenta } from "./icons";
 import { state, refrescar } from "./state";
 import { seccionGrupo } from "./whatsapp";
 import { aJPEG } from "./registrar";
+import { cargarFresha, filaFresha, porAprobar, vistaFresha } from "./fresha";
 
 const cuentasBanco: [string, string][] = [["bancolombia", "Bancolombia"], ["bold", "Bold"], ["bold_datafono", "Datáfono"]];
 
 /** Todo lo que espera una decisión: banco, correos y grupo. */
 export async function contarPendientes(): Promise<number> {
-  const [r, grupo, buzon] = await Promise.all([api("GET", `/api/conciliacion?mes=${state.mes}`), seccionGrupo(), api("GET", "/api/buzon").catch(() => null)]);
-  return r.lineas.filter((l: any) => l.estado === "por_revisar").length + (buzon?.pendientes?.length ?? 0) + grupo.pendientes;
+  const [r, grupo, buzon, fresha] = await Promise.all([api("GET", `/api/conciliacion?mes=${state.mes}`), seccionGrupo(), api("GET", "/api/buzon").catch(() => null), cargarFresha()]);
+  return r.lineas.filter((l: any) => l.estado === "por_revisar").length + (buzon?.pendientes?.length ?? 0) + grupo.pendientes + porAprobar(fresha);
 }
 
 export async function vistaConciliar(root: HTMLElement) {
   const sub = location.hash.split("/")[2] ?? "";
-  const [r, grupo, buzon] = await Promise.all([
+  const [r, grupo, buzon, fresha] = await Promise.all([
     api("GET", `/api/conciliacion?mes=${state.mes}`), seccionGrupo(),
-    api("GET", "/api/buzon").catch(() => null)]);
+    api("GET", "/api/buzon").catch(() => null), cargarFresha()]);
   const lineas: any[] = r.lineas, cuentas: any[] = cuentasBanco.flatMap(([k]) => r.cuentas.filter((c: any) => c.clave === k)), sinBanco: any[] = r.sin_banco;
   const pendientes = lineas.filter((l) => l.estado === "por_revisar");
   const cuadradas = lineas.filter((l) => l.estado !== "por_revisar");
@@ -27,6 +28,7 @@ export async function vistaConciliar(root: HTMLElement) {
   const meses = selectorMes(state.mes, (m) => { state.mes = m; refrescar(); }, state.cat!.hoy.slice(0, 7));
 
   const dentro: Record<string, [string, () => Node[]]> = {
+    fresha: ["Fresha", () => vistaFresha(fresha)],
     faltan: ["Registrado y no está en el banco", () => faltan(sinBanco, lineas.length)],
     cuadrados: ["Ya cuadrados", () => cuadrados(cuadradas)],
     analisis: ["Análisis del mes", () => [h("div", { class: "bancos" }, cuentas.map(anillo)), ...analisis(cuentas, lineas, r.dias)]],
@@ -46,6 +48,7 @@ export async function vistaConciliar(root: HTMLElement) {
       h("div", {}, subir(pendientes.length + correos.length + grupo.pendientes, cuadradas.length, lineas.length)),
       h("div", {}, ...porResolver(pendientes, correos),
         grupo.nodo || "",
+        filaFresha(fresha),
         h("h2", { class: "sec" }, "Para revisar con calma"),
         h("div", { class: "group" },
           sinBanco.length ? ir("faltan", "alert", "butter", "Registrado y no está en el banco", String(sinBanco.length)) : "",

@@ -15,6 +15,7 @@ import (
 	"github.com/jacknemesis/anaia-crm/internal/alertas"
 	"github.com/jacknemesis/anaia-crm/internal/contable"
 	"github.com/jacknemesis/anaia-crm/internal/extracto"
+	"github.com/jacknemesis/anaia-crm/internal/fresha"
 	"github.com/jacknemesis/anaia-crm/internal/store"
 )
 
@@ -277,6 +278,10 @@ func (s *Server) leerExtracto(w http.ResponseWriter, r *http.Request) {
 	nombre := strings.ToLower(hdr.Filename)
 	tipo := hdr.Header.Get("Content-Type")
 	var lec extracto.Lectura
+	if fresha.EsInforme(data) {
+		fail(w, 422, "ese es el informe de pagos de Fresha: súbelo en Conciliar, Fresha")
+		return
+	}
 	switch {
 	case strings.HasSuffix(nombre, ".csv") || strings.HasSuffix(nombre, ".txt") || tipo == "text/csv":
 		lec, err = extracto.LeerCSV(data)

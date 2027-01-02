@@ -129,6 +129,14 @@ function abrirCita(c?: Cita) {
 
 // ---------- Ajustes: conexión ----------
 
+/** Fresha escribe sus citas en el mismo Google Calendar que lee la Agenda. */
+function traerFresha() {
+  return h("div", {},
+    h("h2", { class: "sec" }, "Las citas de Fresha"),
+    h("p", { class: "foot" }, "En Fresha abre tu perfil, Espacios de trabajo, Gestionar, Calendarios vinculados y vincula la cuenta de Google del spa. Elige solo exportar: con la opción de dos vías, lo que haya en Google bloquearía horas en Fresha."),
+    h("p", { class: "foot" }, "Fresha puede tardar unos 15 minutos en pasar una cita a Google. Usa el mismo calendario de Google en los dos lados."));
+}
+
 export function seccionCalendario(g: Google | null) {
   const caja = h("div", {});
   const formulario = () => {
@@ -144,6 +152,7 @@ export function seccionCalendario(g: Google | null) {
       h("div", { class: "botonera" }, h("a", { class: "pill sm", href: conCuentaGoogle("https://calendar.google.com/calendar/r/settings"), target: "_blank", rel: "noopener" }, "Abrir Google Calendar")),
       h("h2", { class: "sec" }, "2. Pégalo aquí"),
       h("div", { class: "group" }, h("div", { class: "field" }, h("label", { for: "gc-e" }, "Enlace secreto"), enlace)), ok,
+      traerFresha(),
       h("p", { class: "foot" }, "Las citas de Google aparecen en la Agenda. Lo que agendes aquí no se escribe en Google. Quien tenga ese enlace puede ver el calendario: se guarda cifrado y no se vuelve a mostrar."));
   };
   if (!g?.conectado) { formulario(); return caja; }
@@ -156,6 +165,7 @@ export function seccionCalendario(g: Google | null) {
     g.error ? h("div", { class: "lock", style: "margin-bottom:14px" }, icon("alert"), g.error) : "",
     h("div", { class: "group" }, h("div", { class: "field" }, h("span", { class: "l" }, "Última lectura"), h("span", { class: "dato" }, g.leido ? new Date(g.leido).toLocaleString("es-CO", { timeZone: "America/Bogota", day: "numeric", month: "short", hour: "numeric", minute: "2-digit" }) : "Todavía no"))),
     h("div", { class: "botonera" }, h("button", { class: "pill sm", onclick: formulario }, "Cambiar enlace"), quitar),
+    traerFresha(),
     h("p", { class: "foot" }, "Se lee cada diez minutos. Lo que agendes aquí no se escribe en Google."));
   return caja;
 }

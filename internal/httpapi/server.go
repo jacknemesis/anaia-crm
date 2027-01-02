@@ -131,6 +131,13 @@ func (s *Server) Handler() http.Handler {
 	h("POST /api/ajustes/usuarios", socias, s.crearUsuario)
 	h("PUT /api/ajustes/usuarios/{id}", socias, s.actualizarUsuario)
 
+	// Informe de pagos de Fresha: se compara y una socia aprueba lo que falte.
+	h("GET /api/fresha", socias, s.verFresha)
+	h("GET /api/fresha/pagos", socias, s.pagosFresha)
+	h("POST /api/fresha/leer", socias, s.leerFresha)
+	h("POST /api/fresha", socias, s.guardarFresha)
+	h("POST /api/fresha/aprobar", socias, s.aprobarFresha)
+
 	// Grupo de WhatsApp (solo lectura) y correo no-reply.
 	h("GET /api/whatsapp/mensajes", socias, s.mensajesWA)
 	h("POST /api/whatsapp/mensajes/{id}", socias, s.resolverWA)

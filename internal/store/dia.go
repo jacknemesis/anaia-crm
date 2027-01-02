@@ -136,6 +136,11 @@ func (s *Store) GuardarDia(ctx context.Context, e EntradaDia, por int64) (Cierre
 	if p.Cerrado != nil {
 		return CierreDia{}, ErrDiaCerrado
 	}
+	if ya, err := s.diaConFresha(ctx, f); err != nil {
+		return CierreDia{}, err
+	} else if ya && e.VentasEfectivo+e.VentasBancolombia+e.VentasDatafono > 0 {
+		return CierreDia{}, ErrDiaFresha
+	}
 	esperado := p.SaldoInicial + e.VentasEfectivo + p.Entradas - p.TotalSalidas
 	dif := e.Contado - esperado
 	if dif != 0 && e.Nota == "" {

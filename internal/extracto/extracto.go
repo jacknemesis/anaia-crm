@@ -89,8 +89,21 @@ var sinTildes = strings.NewReplacer("á", "a", "é", "e", "í", "i", "ó", "o", 
 
 // ---------- CSV y tablas genéricas ----------
 
-// LeerCSV detecta el separador (; , o tabulador) y lee la tabla.
+// LeerCSV lee los movimientos de un extracto en CSV.
 func LeerCSV(b []byte) (Lectura, error) {
+	tabla, err := TablaCSV(b)
+	if err != nil {
+		return Lectura{}, err
+	}
+	l, err := LeerTabla(tabla)
+	if l.Formato == "" {
+		l.Formato = "csv"
+	}
+	return l, err
+}
+
+// TablaCSV detecta el separador (; , o tabulador) y devuelve las celdas.
+func TablaCSV(b []byte) ([][]string, error) {
 	b = bytes.TrimPrefix(b, []byte("\xef\xbb\xbf"))
 	// El separador se decide por la línea que más campos tiene entre las
 	// primeras: los bancos ponen títulos sueltos antes del encabezado.
@@ -111,13 +124,9 @@ func LeerCSV(b []byte) (Lectura, error) {
 	r.LazyQuotes = true
 	tabla, err := r.ReadAll()
 	if err != nil {
-		return Lectura{}, fmt.Errorf("no pude leer el CSV: %w", err)
+		return nil, fmt.Errorf("no pude leer el CSV: %w", err)
 	}
-	l, err := LeerTabla(tabla)
-	if l.Formato == "" {
-		l.Formato = "csv"
-	}
-	return l, err
+	return tabla, nil
 }
 
 type columnas struct{ fecha, desc, ref, valor, credito, debito, saldo int }
